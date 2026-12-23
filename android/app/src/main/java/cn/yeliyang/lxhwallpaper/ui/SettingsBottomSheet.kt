@@ -60,7 +60,8 @@ class SettingsBottomSheet : BottomSheetDialogFragment() {
                 ThemeEngine.resolveSchemeForMode(SchemeMode.AUTO),
             )
 
-        // Apply unified frosted Liquid Glass sheet aesthetic (Day & Night)
+        // Apply unified frosted Liquid Glass sheet aesthetic + Android 12+ live window Gaussian blur
+        LiquidGlassViewHelper.enableWindowGlassBlur(dialog?.window)
         binding.settingsSheetRoot.background = LiquidGlassViewHelper.buildSheetBackground(ctx, palette)
         binding.settingsHandle.background = LiquidGlassViewHelper.buildPillBadge(ctx, palette.surfaceBorder)
         binding.tvSettingsHeading.setTextColor(palette.ink)
@@ -88,12 +89,12 @@ class SettingsBottomSheet : BottomSheetDialogFragment() {
 
         binding.tvKeepAliveHeading.setTextColor(palette.ink)
         binding.tvKeepAliveStatus.setTextColor(palette.inkSoft)
-        LiquidGlassViewHelper.applyLiquidButton(binding.btnSettingsNotif, palette, accent = false)
-        LiquidGlassViewHelper.applyLiquidButton(binding.btnSettingsBattery, palette, accent = false)
-        LiquidGlassViewHelper.applyLiquidButton(binding.btnSettingsAutostart, palette, accent = false)
+        binding.btnSettingsNotif.applyLiquidStyle(palette, accent = false)
+        binding.btnSettingsBattery.applyLiquidStyle(palette, accent = false)
+        binding.btnSettingsAutostart.applyLiquidStyle(palette, accent = false)
 
         binding.tvAbout.setTextColor(palette.inkFaint)
-        LiquidGlassViewHelper.applyLiquidButton(binding.btnSettingsSite, palette, accent = false)
+        binding.btnSettingsSite.applyLiquidStyle(palette, accent = false)
 
         lifecycleScope.launch {
             val s = app.prefs.current()

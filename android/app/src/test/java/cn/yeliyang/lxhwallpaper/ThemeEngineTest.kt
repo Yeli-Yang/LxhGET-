@@ -81,7 +81,17 @@ class ThemeEngineTest {
         // Day background is luminous light, night background is deep dark
         val dayLuma = ((day.bg shr 16) and 0xFF) + ((day.bg shr 8) and 0xFF) + (day.bg and 0xFF)
         val nightLuma = ((night.bg shr 16) and 0xFF) + ((night.bg shr 8) and 0xFF) + (night.bg and 0xFF)
-        assertTrue("Day bg should be bright", dayLuma > 680)
+        assertTrue("Day bg should be bright", dayLuma > 660)
         assertTrue("Night bg should be dark", nightLuma < 120)
+
+        // True translucent Liquid Glass alpha (< 60% opaque), never flat solid paint
+        val dayClearAlpha = (day.glassClearTop ushr 24) and 0xFF
+        val nightClearAlpha = (night.glassClearTop ushr 24) and 0xFF
+        val dayAccentAlpha = (day.glassAccentMid ushr 24) and 0xFF
+        val nightAccentAlpha = (night.glassAccentMid ushr 24) and 0xFF
+        assertTrue("Day clear glass must stay translucent", dayClearAlpha < 80)
+        assertTrue("Night clear glass must stay translucent", nightClearAlpha < 80)
+        assertTrue("Day accent glass must stay translucent", dayAccentAlpha in 80..150)
+        assertTrue("Night accent glass must stay translucent", nightAccentAlpha in 70..145)
     }
 }

@@ -6,6 +6,16 @@
     android:layout_height="match_parent"
     android:background="@color/paper">
 
+    <!-- Real Gaussian-blurred artwork wash behind translucent Liquid Glass cards & buttons -->
+    <ImageView
+        android:id="@+id/ambientArtWash"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@null"
+        android:importantForAccessibility="no"
+        android:scaleType="centerCrop"
+        android:visibility="gone" />
+
     <LinearLayout
         android:id="@+id/rootContainer"
         android:layout_width="match_parent"
@@ -174,16 +184,15 @@
                             android:layout_marginTop="12dp"
                             android:orientation="horizontal">
 
-                            <com.google.android.material.button.MaterialButton
+                            <cn.yeliyang.lxhwallpaper.ui.LiquidGlassButton
                                 android:id="@+id/btnUpdateDownload"
                                 android:layout_width="wrap_content"
                                 android:layout_height="38dp"
-                                android:insetTop="0dp"
-                                android:insetBottom="0dp"
                                 android:minWidth="0dp"
                                 android:paddingHorizontal="16dp"
                                 android:text="前往官网下载"
-                                android:textSize="13sp" />
+                                android:textSize="13sp"
+                                android:textStyle="bold" />
 
                             <com.google.android.material.button.MaterialButton
                                 android:id="@+id/btnUpdateDismiss"
@@ -220,16 +229,15 @@
                             android:layout_marginTop="10dp"
                             android:orientation="horizontal">
 
-                            <com.google.android.material.button.MaterialButton
+                            <cn.yeliyang.lxhwallpaper.ui.LiquidGlassButton
                                 android:id="@+id/btnStatusRetry"
                                 android:layout_width="wrap_content"
                                 android:layout_height="36dp"
-                                android:insetTop="0dp"
-                                android:insetBottom="0dp"
                                 android:minWidth="0dp"
                                 android:paddingHorizontal="16dp"
                                 android:text="@string/retry"
-                                android:textSize="13sp" />
+                                android:textSize="13sp"
+                                android:textStyle="bold" />
 
                             <com.google.android.material.button.MaterialButton
                                 android:id="@+id/btnStatusOpenWeb"
@@ -314,25 +322,21 @@
                             android:layout_marginTop="16dp"
                             android:orientation="horizontal">
 
-                            <com.google.android.material.button.MaterialButton
+                            <cn.yeliyang.lxhwallpaper.ui.LiquidGlassButton
                                 android:id="@+id/btnApplyLatest"
                                 android:layout_width="0dp"
                                 android:layout_height="48dp"
                                 android:layout_weight="1"
-                                android:insetTop="0dp"
-                                android:insetBottom="0dp"
                                 android:text="立即设为壁纸"
                                 android:textSize="15sp"
                                 android:textStyle="bold" />
 
-                            <com.google.android.material.button.MaterialButton
+                            <cn.yeliyang.lxhwallpaper.ui.LiquidGlassButton
                                 android:id="@+id/btnSaveLatestOrig"
                                 android:layout_width="wrap_content"
                                 android:layout_height="48dp"
                                 android:layout_marginStart="10dp"
-                                android:insetTop="0dp"
-                                android:insetBottom="0dp"
-                                android:minWidth="104dp"
+                                android:minWidth="106dp"
                                 android:paddingHorizontal="18dp"
                                 android:text="@string/save_original"
                                 android:textSize="14sp"

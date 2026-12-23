@@ -53,6 +53,7 @@ class IssueDetailBottomSheet : BottomSheetDialogFragment() {
                 ThemeEngine.resolveSchemeForMode(SchemeMode.AUTO),
             )
 
+        LiquidGlassViewHelper.enableWindowGlassBlur(dialog?.window)
         binding.detailSheetRoot.background = LiquidGlassViewHelper.buildSheetBackground(ctx, palette)
         binding.detailHandle.background = LiquidGlassViewHelper.buildPillBadge(ctx, palette.surfaceBorder)
         LiquidGlassViewHelper.clipRoundedCorners(binding.detailImage, 18f)
@@ -65,8 +66,8 @@ class IssueDetailBottomSheet : BottomSheetDialogFragment() {
         binding.detailMeta.setTextColor(palette.inkSoft)
         binding.detailNote.setTextColor(palette.inkFaint)
 
-        LiquidGlassViewHelper.applyLiquidButton(binding.btnDetailApply, palette, accent = true)
-        LiquidGlassViewHelper.applyLiquidButton(binding.btnDetailSave, palette, accent = false)
+        binding.btnDetailApply.applyLiquidStyle(palette, accent = true)
+        binding.btnDetailSave.applyLiquidStyle(palette, accent = false)
 
         val previewUrl = "${BuildConfig.SITE_URL.trimEnd('/')}${item.display.url}"
         binding.detailImage.load(previewUrl) {

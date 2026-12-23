@@ -136,17 +136,16 @@
                     android:textSize="12sp" />
             </LinearLayout>
 
-            <com.google.android.material.button.MaterialButton
+            <cn.yeliyang.lxhwallpaper.ui.LiquidGlassButton
                 android:id="@+id/btnGrantNotif"
                 android:layout_width="wrap_content"
                 android:layout_height="36dp"
                 android:layout_marginStart="10dp"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
                 android:minWidth="0dp"
                 android:paddingHorizontal="14dp"
                 android:text="开启"
-                android:textSize="12sp" />
+                android:textSize="12sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
         <!-- Row: Battery optimization whitelist -->
@@ -184,17 +183,16 @@
                     android:textSize="12sp" />
             </LinearLayout>
 
-            <com.google.android.material.button.MaterialButton
+            <cn.yeliyang.lxhwallpaper.ui.LiquidGlassButton
                 android:id="@+id/btnGrantBattery"
                 android:layout_width="wrap_content"
                 android:layout_height="36dp"
                 android:layout_marginStart="10dp"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
                 android:minWidth="0dp"
                 android:paddingHorizontal="14dp"
                 android:text="一键加入"
-                android:textSize="12sp" />
+                android:textSize="12sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
         <!-- Row: OEM Autostart (only shown on Chinese ROMs) -->
@@ -231,17 +229,16 @@
                     android:textSize="12sp" />
             </LinearLayout>
 
-            <com.google.android.material.button.MaterialButton
+            <cn.yeliyang.lxhwallpaper.ui.LiquidGlassButton
                 android:id="@+id/btnOpenOemAutostart"
                 android:layout_width="wrap_content"
                 android:layout_height="36dp"
                 android:layout_marginStart="10dp"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
                 android:minWidth="0dp"
                 android:paddingHorizontal="14dp"
                 android:text="去设置"
-                android:textSize="12sp" />
+                android:textSize="12sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
         <TextView
@@ -255,24 +252,20 @@
             android:visibility="gone" />
 
         <!-- Two explicit Liquid Glass finish buttons -->
-        <com.google.android.material.button.MaterialButton
+        <cn.yeliyang.lxhwallpaper.ui.LiquidGlassButton
             android:id="@+id/btnFinishAndApply"
             android:layout_width="match_parent"
             android:layout_height="48dp"
             android:layout_marginTop="18dp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
             android:text="完成并立即换上最新节气"
             android:textSize="15sp"
             android:textStyle="bold" />
 
-        <com.google.android.material.button.MaterialButton
+        <cn.yeliyang.lxhwallpaper.ui.LiquidGlassButton
             android:id="@+id/btnFinishSaveOnly"
             android:layout_width="match_parent"
             android:layout_height="46dp"
             android:layout_marginTop="10dp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
             android:text="仅保存设置（下次节气自动生效）"
             android:textSize="14sp"
             android:textStyle="bold" />

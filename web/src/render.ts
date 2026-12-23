@@ -1,6 +1,7 @@
 import { Manifest, safeExternalUrl } from './api';
 import { CarouselHandle, mountCircularGallery } from './carousel';
 import { ProjectConfig } from './config';
+import { installLiquidGlassPointerTracking } from './liquidGlass';
 import { buildAndroidSubpage, buildIosSubpage } from './pages';
 import { buildAnnualSolarSlots, GallerySlot, getTodayCstIso } from './solarTerms';
 import {
@@ -117,6 +118,7 @@ export class AppShell {
     this.schemeMode = loadSavedSchemeMode();
     this.scheme = resolveSchemeForMode(this.schemeMode);
     applyTheme(this.palette, this.scheme);
+    installLiquidGlassPointerTracking();
     window.addEventListener('hashchange', () => this.render());
 
     // Silently refresh exact local coordinates only if user previously granted geolocation
@@ -266,10 +268,18 @@ export class AppShell {
     this.carousel = null;
     this.root.textContent = '';
 
-    // Ambient full-bleed color glow layer synced with active artwork
+    // Ambient full-bleed color glow + blurred artwork wash so Liquid Glass buttons visibly refract real light
     const ambient = el('div', 'ambient-backdrop');
     ambient.setAttribute('aria-hidden', 'true');
-    ambient.append(el('div', 'ambient-orb orb-a'), el('div', 'ambient-orb orb-b'));
+    const artWash = el('img', 'ambient-art-wash');
+    artWash.alt = '';
+    artWash.decoding = 'async';
+    ambient.append(
+      artWash,
+      el('div', 'ambient-orb orb-a'),
+      el('div', 'ambient-orb orb-b'),
+      el('div', 'ambient-orb orb-c'),
+    );
     this.root.append(ambient);
 
     const inApp = detectInAppBrowser(navigator.userAgent);
@@ -393,6 +403,14 @@ export class AppShell {
           }
           indexEl.textContent = `${idx + 1} / ${slots.length}`;
           this.applyPaletteFromImage(imgEl);
+          const wash = this.root.querySelector('.ambient-art-wash') as HTMLImageElement | null;
+          if (wash && slot.issue) {
+            const nextSrc = slot.issue.thumb.url;
+            if (wash.getAttribute('src') !== nextSrc) {
+              wash.src = nextSrc;
+            }
+            wash.classList.add('is-visible');
+          }
         };
 
         this.carousel = mountCircularGallery(stage, slots, {

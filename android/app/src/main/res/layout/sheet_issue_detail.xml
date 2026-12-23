@@ -62,25 +62,21 @@
             android:layout_marginTop="18dp"
             android:orientation="horizontal">
 
-            <com.google.android.material.button.MaterialButton
+            <cn.yeliyang.lxhwallpaper.ui.LiquidGlassButton
                 android:id="@+id/btnDetailApply"
                 android:layout_width="0dp"
                 android:layout_height="48dp"
                 android:layout_weight="1"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
                 android:text="@string/apply_now"
                 android:textSize="15sp"
                 android:textStyle="bold" />
 
-            <com.google.android.material.button.MaterialButton
+            <cn.yeliyang.lxhwallpaper.ui.LiquidGlassButton
                 android:id="@+id/btnDetailSave"
                 android:layout_width="wrap_content"
                 android:layout_height="48dp"
                 android:layout_marginStart="10dp"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:minWidth="104dp"
+                android:minWidth="106dp"
                 android:paddingHorizontal="18dp"
                 android:text="@string/save_original"
                 android:textSize="14sp"

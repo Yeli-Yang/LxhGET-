@@ -60,6 +60,7 @@ class MainActivity :
 
     private var schemeMode: SchemeMode = SchemeMode.AUTO
     private var paletteSeed: PaletteSeed = ThemeEngine.DEFAULT_SEED
+    private var latestArtworkBitmap: android.graphics.Bitmap? = null
     private var activePalette: AppPalette = ThemeEngine.buildPalette(
         ThemeEngine.DEFAULT_SEED,
         ThemeEngine.resolveSchemeForMode(SchemeMode.AUTO),
@@ -221,8 +222,11 @@ class MainActivity :
         insetsController.isAppearanceLightStatusBars = isLight
         insetsController.isAppearanceLightNavigationBars = isLight
 
-        // Ambient artwork-tinted radial backdrop
+        // Ambient artwork-tinted radial backdrop + real GPU Gaussian-blurred artwork wash
         binding.ambientBackdrop.background = LiquidGlassViewHelper.buildAmbientBackdrop(palette)
+        latestArtworkBitmap?.let { bmp ->
+            LiquidGlassViewHelper.applyArtworkGaussianWash(binding.ambientArtWash, bmp, palette.scheme)
+        }
         binding.swipeRefresh.setColorSchemeColors(palette.accent)
         binding.swipeRefresh.setProgressBackgroundColorSchemeColor(palette.surfaceStrong)
 
@@ -258,10 +262,9 @@ class MainActivity :
             ColorStateList.valueOf(if (schemeMode == SchemeMode.NIGHT) palette.ink else palette.inkSoft),
         )
 
-        binding.btnSettings.background = LiquidGlassViewHelper.buildLiquidGlassButtonDrawable(
+        binding.btnSettings.background = LiquidGlassViewHelper.buildLiquidGlassIconDrawable(
             this,
             palette,
-            accent = false,
             cornerRadiusDp = 999f,
         )
         ImageViewCompat.setImageTintList(binding.btnSettings, ColorStateList.valueOf(palette.ink))
@@ -283,7 +286,7 @@ class MainActivity :
             strong = true,
         )
         binding.updateBannerText.setTextColor(palette.ink)
-        LiquidGlassViewHelper.applyLiquidButton(binding.btnUpdateDownload, palette, accent = true)
+        binding.btnUpdateDownload.applyLiquidStyle(palette, accent = true)
         binding.btnUpdateDismiss.setTextColor(palette.inkSoft)
 
         binding.statusBanner.background = LiquidGlassViewHelper.buildGlassSurface(
@@ -294,7 +297,7 @@ class MainActivity :
             customBorder = palette.surfaceBorder,
         )
         binding.statusBannerText.setTextColor(palette.warnInk)
-        LiquidGlassViewHelper.applyLiquidButton(binding.btnStatusRetry, palette, accent = false)
+        binding.btnStatusRetry.applyLiquidStyle(palette, accent = false)
         binding.btnStatusOpenWeb.setTextColor(palette.warnInk)
 
         // Featured latest hero frosted glass card + Liquid Glass CTA buttons
@@ -314,8 +317,8 @@ class MainActivity :
             palette.surfaceBorder,
         )
         binding.heroSyncInfo.setTextColor(palette.accent)
-        LiquidGlassViewHelper.applyLiquidButton(binding.btnApplyLatest, palette, accent = true)
-        LiquidGlassViewHelper.applyLiquidButton(binding.btnSaveLatestOrig, palette, accent = false)
+        binding.btnApplyLatest.applyLiquidStyle(palette, accent = true)
+        binding.btnSaveLatestOrig.applyLiquidStyle(palette, accent = false)
 
         // Vertical Photo Library header + cards
         binding.galleryHeading.setTextColor(palette.ink)
@@ -497,6 +500,7 @@ class MainActivity :
                     onSuccess = { _, result ->
                         val bmp = (result.drawable as? BitmapDrawable)?.bitmap
                         if (bmp != null) {
+                            latestArtworkBitmap = bmp
                             paletteSeed = LiquidGlassViewHelper.extractSeedFromBitmap(bmp)
                             applyVisualTheme(animateThumb = false)
                         }

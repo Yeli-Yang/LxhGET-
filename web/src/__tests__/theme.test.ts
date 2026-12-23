@@ -119,14 +119,19 @@ describe('dynamic artwork theme and local sunrise/sunset auto switching', () => 
     expect(seed.accentSat).toBeGreaterThan(40);
   });
 
-  it('builds readable light tokens for day and deep velvet tokens for night', () => {
+  it('builds genuinely translucent Liquid Glass tokens for day and night', () => {
     const seed = { ambientHue: 156, accentHue: 156, accentSat: 62 };
     const day = buildThemeTokens(seed, 'day');
     const night = buildThemeTokens(seed, 'night');
 
-    expect(day['--bg']).toContain('95');
+    expect(day['--bg']).toContain('92.5%');
     expect(night['--bg']).toContain('7.5%');
     expect(day['--accent-fg']).toBe('#FFFFFF');
-    expect(night['--accent-fg']).toContain('8%');
+    expect(night['--accent-fg']).toBe('#FFFFFF');
+    // True translucent Liquid Glass alpha (< 0.50), never opaque paint
+    expect(day['--glass-clear-bot']).toContain('0.06');
+    expect(night['--glass-clear-bot']).toContain('0.05');
+    expect(day['--glass-accent-mid']).toContain('0.34');
+    expect(night['--glass-accent-mid']).toContain('0.34');
   });
 });

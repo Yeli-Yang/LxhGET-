@@ -61,6 +61,7 @@ class OnboardingDialogFragment : DialogFragment() {
             .setCancelable(false)
             .create()
         dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        LiquidGlassViewHelper.enableWindowGlassBlur(dialog.window)
         return dialog
     }
 
@@ -136,11 +137,11 @@ class OnboardingDialogFragment : DialogFragment() {
 
         binding.tvTargetError.setTextColor(palette.warnInk)
 
-        LiquidGlassViewHelper.applyLiquidButton(binding.btnGrantNotif, palette, accent = false)
-        LiquidGlassViewHelper.applyLiquidButton(binding.btnGrantBattery, palette, accent = false)
-        LiquidGlassViewHelper.applyLiquidButton(binding.btnOpenOemAutostart, palette, accent = false)
-        LiquidGlassViewHelper.applyLiquidButton(binding.btnFinishAndApply, palette, accent = true)
-        LiquidGlassViewHelper.applyLiquidButton(binding.btnFinishSaveOnly, palette, accent = false)
+        binding.btnGrantNotif.applyLiquidStyle(palette, accent = false)
+        binding.btnGrantBattery.applyLiquidStyle(palette, accent = false)
+        binding.btnOpenOemAutostart.applyLiquidStyle(palette, accent = false)
+        binding.btnFinishAndApply.applyLiquidStyle(palette, accent = true)
+        binding.btnFinishSaveOnly.applyLiquidStyle(palette, accent = false)
 
         binding.rgTarget.setOnCheckedChangeListener { _, _ ->
             binding.tvTargetError.visibility = View.GONE
