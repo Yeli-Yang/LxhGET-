@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lxh.yeliyang.cn/schema/ios-latest.schema.json",
+  "title": "LxhGET iOS Shortcut Latest Endpoint",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "issue_id",
+    "rev",
+    "date",
+    "title",
+    "display_url",
+    "orig_url",
+    "sha256"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "issue_id": { "type": ["string", "null"] },
+    "rev": { "type": "integer", "minimum": 0 },
+    "date": { "type": ["string", "null"] },
+    "title": { "type": "string" },
+    "display_url": { "type": ["string", "null"], "pattern": "^https://.+" },
+    "orig_url": { "type": ["string", "null"], "pattern": "^https://.+" },
+    "sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" }
+  }
+}

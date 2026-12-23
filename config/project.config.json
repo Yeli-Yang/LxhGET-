@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "project_id": "lxh-solar-terms",
+  "display_name": "罗小黑节气壁纸",
+  "short_name": "小黑节气",
+  "tagline": "每逢二十四节气，自动换上官方新图",
+  "site_url": "https://lxh.yeliyang.cn",
+  "github_repo_url": "https://github.com/OWNER/LxhGET-",
+  "android_application_id": "cn.yeliyang.lxhwallpaper",
+  "cadence": "solar_terms",
+  "retention_months": 12,
+  "max_issues": 24,
+  "poll": {
+    "window_interval_min": 45,
+    "idle_interval_hours": 24,
+    "jitter_min": 15,
+    "quiet_hours_local": [23, 8],
+    "min_interval_min": 30
+  },
+  "sources": [],
+  "source_default_credit": "《罗小黑战记》官方",
+  "copyright_notice": "所有节气插画版权均归《罗小黑战记》官方及原作者所有。本项目为免费、无广告、开源的粉丝自制工具，不用于任何商业用途。",
+  "signing_cert_sha256": "",
+  "ios_shortcut_url": "",
+  "notice": null
+}

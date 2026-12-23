@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lxh.yeliyang.cn/schema/project-config.schema.json",
+  "title": "LxhGET Project Configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "project_id",
+    "display_name",
+    "short_name",
+    "tagline",
+    "site_url",
+    "github_repo_url",
+    "android_application_id",
+    "cadence",
+    "retention_months",
+    "max_issues",
+    "poll",
+    "sources",
+    "source_default_credit",
+    "copyright_notice",
+    "signing_cert_sha256",
+    "ios_shortcut_url",
+    "notice"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "project_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{2,48}$" },
+    "display_name": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "short_name": { "type": "string", "minLength": 1, "maxLength": 24 },
+    "tagline": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "site_url": { "type": "string", "pattern": "^https://[a-zA-Z0-9.-]+(:[0-9]+)?$" },
+    "github_repo_url": { "type": "string", "pattern": "^https://.+" },
+    "android_application_id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$" },
+    "cadence": { "enum": ["solar_terms", "none"] },
+    "retention_months": { "type": "integer", "minimum": 1, "maximum": 60 },
+    "max_issues": { "type": "integer", "minimum": 1, "maximum": 120 },
+    "poll": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["window_interval_min", "idle_interval_hours", "jitter_min", "quiet_hours_local", "min_interval_min"],
+      "properties": {
+        "window_interval_min": { "type": "integer", "minimum": 15, "maximum": 1440 },
+        "idle_interval_hours": { "type": "integer", "minimum": 1, "maximum": 168 },
+        "jitter_min": { "type": "integer", "minimum": 0, "maximum": 120 },
+        "quiet_hours_local": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "integer", "minimum": 0, "maximum": 23 }
+        },
+        "min_interval_min": { "type": "integer", "minimum": 15, "maximum": 1440 }
+      }
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "url"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "url": { "type": "string", "pattern": "^https://.+" },
+          "note": { "type": "string" }
+        }
+      }
+    },
+    "source_default_credit": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "copyright_notice": { "type": "string", "minLength": 1, "maxLength": 400 },
+    "signing_cert_sha256": {
+      "type": "string",
+      "pattern": "^(|[0-9A-Fa-f]{64}|([0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2})$"
+    },
+    "ios_shortcut_url": {
+      "type": "string",
+      "pattern": "^(|https://www\\.icloud\\.com/shortcuts/.+|https://.+)$"
+    },
+    "notice": {
+      "type": ["string", "null"],
+      "maxLength": 300
+    }
+  }
+}

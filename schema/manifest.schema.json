@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lxh.yeliyang.cn/schema/manifest.schema.json",
+  "title": "LxhGET Public Manifest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "generated_at",
+    "site_url",
+    "latest_issue_id",
+    "next_expected",
+    "poll",
+    "notice",
+    "app_release",
+    "issues"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "generated_at": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" },
+    "site_url": { "type": "string", "pattern": "^https://.+" },
+    "latest_issue_id": { "type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9-]{2,63}$" },
+    "next_expected": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["date", "window_start", "window_end"],
+      "properties": {
+        "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "window_start": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" },
+        "window_end": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" },
+        "label": { "type": "string" }
+      }
+    },
+    "poll": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["window_interval_min", "idle_interval_hours", "jitter_min", "quiet_hours_local", "min_interval_min"],
+      "properties": {
+        "window_interval_min": { "type": "integer", "minimum": 15, "maximum": 1440 },
+        "idle_interval_hours": { "type": "integer", "minimum": 1, "maximum": 168 },
+        "jitter_min": { "type": "integer", "minimum": 0, "maximum": 120 },
+        "quiet_hours_local": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "integer", "minimum": 0, "maximum": 23 }
+        },
+        "min_interval_min": { "type": "integer", "minimum": 15, "maximum": 1440 }
+      }
+    },
+    "notice": { "type": ["string", "null"] },
+    "app_release": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["version_code", "version_name", "apk_url", "sha256", "size_bytes", "min_sdk", "notes"],
+      "properties": {
+        "version_code": { "type": "integer", "minimum": 1 },
+        "version_name": { "type": "string", "minLength": 1 },
+        "apk_url": { "type": "string", "pattern": "^/downloads/app/[a-zA-Z0-9._-]+\\.apk$" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "size_bytes": { "type": "integer", "minimum": 1, "maximum": 26214400 },
+        "min_sdk": { "type": "integer", "minimum": 21 },
+        "notes": { "type": "string" },
+        "published_at": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" }
+      }
+    },
+    "issues": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "date",
+          "title",
+          "tags",
+          "rev",
+          "published_at",
+          "source_credit",
+          "source_url",
+          "subject_box",
+          "thumb",
+          "display",
+          "orig"
+        ],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{2,63}$" },
+          "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+          "title": { "type": "string", "minLength": 1 },
+          "tags": { "type": "object", "additionalProperties": { "type": "string" } },
+          "rev": { "type": "integer", "minimum": 1 },
+          "published_at": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" },
+          "source_credit": { "type": "string", "minLength": 1 },
+          "source_url": { "type": ["string", "null"], "pattern": "^https://.+" },
+          "subject_box": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["x", "y", "w", "h"],
+            "properties": {
+              "x": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+              "y": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+              "w": { "type": "number", "exclusiveMinimum": 0.0, "maximum": 1.0 },
+              "h": { "type": "number", "exclusiveMinimum": 0.0, "maximum": 1.0 }
+            }
+          },
+          "thumb": { "$ref": "#/$defs/imageVariant" },
+          "display": { "$ref": "#/$defs/imageVariant" },
+          "orig": { "$ref": "#/$defs/imageVariant" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "imageVariant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "w", "h", "mime", "size_bytes", "sha256"],
+      "properties": {
+        "url": { "type": "string", "pattern": "^/assets/issues/[a-z0-9-]+/(thumb|display|orig)\\.[0-9a-f]{8}\\.(webp|jpg|jpeg|png)$" },
+        "w": { "type": "integer", "minimum": 1 },
+        "h": { "type": "integer", "minimum": 1 },
+        "mime": { "enum": ["image/jpeg", "image/png", "image/webp"] },
+        "size_bytes": { "type": "integer", "minimum": 1, "maximum": 26214400 },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    }
+  }
+}

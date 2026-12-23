@@ -1,0 +1,39 @@
+# Private data, official assets, keys, and staging outputs (NEVER commit)
+.env
+.env.*
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+google-services.json
+local.properties
+**/qa/
+qa_*
+dist/
+private/
+LxhGET-private/
+
+# Python
+tools/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+
+# Node / Web
+web/node_modules/
+web/dist/
+web/.wrangler/
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/.idea/
+*.iml
+.superpowers/
+
+# OS
+.DS_Store
+Thumbs.db
