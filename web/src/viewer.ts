@@ -1,0 +1,166 @@
+import { formatBytes, IssueItem } from './api';
+
+/**
+ * Shared-element FLIP zoom viewer: smoothly expands directly from the clicked
+ * gallery card's screen rect into full focus, highlights the artwork & original
+ * download button while fading secondary metadata, and zooms symmetrically back on close.
+ */
+export function openArtworkViewer(
+  issue: IssueItem,
+  sourceImgEl: HTMLImageElement | null,
+): void {
+  const existing = document.querySelector('.zoom-overlay');
+  if (existing) existing.remove();
+
+  const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const sourceRect = sourceImgEl?.getBoundingClientRect() ?? null;
+
+  const overlay = document.createElement('div');
+  overlay.className = 'zoom-overlay';
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.setAttribute('aria-label', `${issue.title} 原图预览`);
+
+  const backdrop = document.createElement('div');
+  backdrop.className = 'zoom-backdrop';
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'zoom-close';
+  closeBtn.setAttribute('aria-label', '关闭预览');
+  closeBtn.textContent = '关闭';
+
+  const layout = document.createElement('div');
+  layout.className = 'zoom-layout';
+
+  const stage = document.createElement('div');
+  stage.className = 'zoom-stage';
+
+  const img = document.createElement('img');
+  img.className = 'zoom-img';
+  img.src = issue.display.url;
+  img.alt = `${issue.title} 高清大图`;
+  img.width = issue.display.w;
+  img.height = issue.display.h;
+  stage.append(img);
+
+  // Clean info bar: prominent title + original download CTA; muted secondary metadata
+  const dock = document.createElement('div');
+  dock.className = 'zoom-dock';
+
+  const textGroup = document.createElement('div');
+  textGroup.className = 'zoom-text';
+  const title = document.createElement('h2');
+  title.className = 'zoom-title';
+  title.textContent = issue.title;
+
+  const meta = document.createElement('p');
+  meta.className = 'zoom-meta-faded';
+  const parts = [
+    issue.date,
+    `${issue.orig.w} × ${issue.orig.h}`,
+    formatBytes(issue.orig.size_bytes),
+  ];
+  meta.textContent = parts.join('   ');
+
+  const credit = document.createElement('p');
+  credit.className = 'zoom-credit-faded';
+  if (issue.source_url) {
+    const link = document.createElement('a');
+    link.href = issue.source_url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.className = 'faded-link';
+    link.textContent = `插画来源：${issue.source_credit}`;
+    credit.append(link);
+  } else {
+    credit.textContent = `插画来源：${issue.source_credit}`;
+  }
+  textGroup.append(title, meta, credit);
+
+  const dlBtn = document.createElement('a');
+  dlBtn.className = 'btn-accent zoom-download';
+  dlBtn.href = issue.orig.url;
+  dlBtn.download = `${issue.id}${issue.orig.url.slice(issue.orig.url.lastIndexOf('.'))}`;
+  dlBtn.textContent = '下载官方原图';
+
+  const dockActions = document.createElement('div');
+  dockActions.className = 'zoom-dock-actions';
+  dockActions.append(dlBtn, closeBtn);
+
+  dock.append(textGroup, dockActions);
+  layout.append(stage, dock);
+  overlay.append(backdrop, layout);
+  document.body.append(overlay);
+  document.body.classList.add('modal-open');
+
+  // FLIP enter animation from clicked card rect
+  let closing = false;
+  if (sourceRect && !prefersReduced) {
+    const targetRect = img.getBoundingClientRect();
+    if (targetRect.width > 0 && targetRect.height > 0) {
+      const dx = sourceRect.left + sourceRect.width / 2 - (targetRect.left + targetRect.width / 2);
+      const dy = sourceRect.top + sourceRect.height / 2 - (targetRect.top + targetRect.height / 2);
+      const sx = sourceRect.width / targetRect.width;
+      const sy = sourceRect.height / targetRect.height;
+
+      img.style.transition = 'none';
+      img.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
+      img.style.borderRadius = '24px';
+      // Force layout before animating to identity
+      void img.offsetWidth;
+    }
+  }
+
+  requestAnimationFrame(() => {
+    overlay.classList.add('is-open');
+    img.style.transition = prefersReduced
+      ? 'opacity 180ms ease'
+      : 'transform 420ms cubic-bezier(0.18, 0.9, 0.22, 1), border-radius 420ms cubic-bezier(0.18, 0.9, 0.22, 1)';
+    img.style.transform = 'translate3d(0, 0, 0) scale(1, 1)';
+    img.style.borderRadius = '18px';
+  });
+
+  function close(): void {
+    if (closing) return;
+    closing = true;
+    window.removeEventListener('keydown', onKeyDown);
+
+    const liveSourceRect = sourceImgEl?.getBoundingClientRect() ?? sourceRect;
+    const targetRect = img.getBoundingClientRect();
+
+    overlay.classList.remove('is-open');
+    if (liveSourceRect && targetRect.width > 0 && targetRect.height > 0 && !prefersReduced) {
+      const dx =
+        liveSourceRect.left + liveSourceRect.width / 2 - (targetRect.left + targetRect.width / 2);
+      const dy =
+        liveSourceRect.top + liveSourceRect.height / 2 - (targetRect.top + targetRect.height / 2);
+      const sx = liveSourceRect.width / targetRect.width;
+      const sy = liveSourceRect.height / targetRect.height;
+
+      img.style.transition = 'transform 300ms cubic-bezier(0.32, 0.72, 0, 1), opacity 260ms ease';
+      img.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
+      img.style.opacity = '0.2';
+    }
+
+    window.setTimeout(
+      () => {
+        overlay.remove();
+        document.body.classList.remove('modal-open');
+      },
+      prefersReduced ? 160 : 300,
+    );
+  }
+
+  function onKeyDown(ev: KeyboardEvent): void {
+    if (ev.key === 'Escape') close();
+  }
+
+  backdrop.addEventListener('click', close);
+  closeBtn.addEventListener('click', close);
+  stage.addEventListener('click', (ev) => {
+    if (ev.target === stage) close();
+  });
+  window.addEventListener('keydown', onKeyDown);
+  closeBtn.focus();
+}

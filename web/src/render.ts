@@ -1,6 +1,20 @@
-import { formatBytes, IssueItem, Manifest, safeExternalUrl } from './api';
+import { IssueItem, Manifest, safeExternalUrl } from './api';
+import { CarouselHandle, mountCircularGallery } from './carousel';
 import { ProjectConfig } from './config';
+import { createHeixiuIcon } from './heixiu';
+import { buildAndroidSubpage, buildIosSubpage } from './pages';
+import {
+  applyTheme,
+  ColorScheme,
+  DEFAULT_PALETTE,
+  extractPaletteFromImage,
+  PaletteSeed,
+  resolveAutoScheme,
+} from './theme';
 import { detectInAppBrowser } from './ua';
+import { openArtworkViewer } from './viewer';
+
+type Route = 'home' | 'android' | 'ios';
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -13,500 +27,285 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-async function copyText(value: string, button: HTMLButtonElement, defaultLabel: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(value);
-  } catch {
-    const ta = document.createElement('textarea');
-    ta.value = value;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand('copy');
-    document.body.removeChild(ta);
+function currentRoute(): Route {
+  const hash = window.location.hash.replace(/^#\/?/, '').toLowerCase();
+  if (hash === 'android') return 'android';
+  if (hash === 'ios') return 'ios';
+  return 'home';
+}
+
+function navigateTo(route: Route): void {
+  const targetHash = route === 'home' ? '#/' : `#/${route}`;
+  if (window.location.hash !== targetHash) {
+    window.location.hash = targetHash;
   }
-  button.textContent = '已复制';
-  button.disabled = true;
-  window.setTimeout(() => {
-    button.textContent = defaultLabel;
-    button.disabled = false;
-  }, 1600);
 }
 
-function createBrandMark(): SVGSVGElement {
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 32 32');
-  svg.setAttribute('width', '24');
-  svg.setAttribute('height', '24');
-  svg.setAttribute('aria-hidden', 'true');
+export class AppShell {
+  private carousel: CarouselHandle | null = null;
+  private scheme: ColorScheme;
+  private palette: PaletteSeed = DEFAULT_PALETTE;
+  private activeIssueIndex = 0;
 
-  const rect = document.createElementNS(ns, 'rect');
-  rect.setAttribute('width', '32');
-  rect.setAttribute('height', '32');
-  rect.setAttribute('rx', '8');
-  rect.setAttribute('fill', '#111916');
-
-  const head = document.createElementNS(ns, 'path');
-  head.setAttribute('d', 'M8 21V11l5 4h6l5-4v10c0 3.5-3 6-8 6s-8-2.5-8-6Z');
-  head.setAttribute('fill', '#15734E');
-
-  const eyeL = document.createElementNS(ns, 'circle');
-  eyeL.setAttribute('cx', '13');
-  eyeL.setAttribute('cy', '18.5');
-  eyeL.setAttribute('r', '1.5');
-  eyeL.setAttribute('fill', '#F2F5F2');
-
-  const eyeR = document.createElementNS(ns, 'circle');
-  eyeR.setAttribute('cx', '19');
-  eyeR.setAttribute('cy', '18.5');
-  eyeR.setAttribute('r', '1.5');
-  eyeR.setAttribute('fill', '#F2F5F2');
-
-  svg.append(rect, head, eyeL, eyeR);
-  return svg;
-}
-
-function buildInAppBanner(appName: string): HTMLElement {
-  const banner = el('aside', 'inapp-banner');
-  banner.setAttribute('role', 'region');
-  banner.setAttribute('aria-label', '内置浏览器下载提示');
-
-  const inner = el('div', 'inapp-inner');
-  const copy = el('div', 'inapp-copy');
-  copy.append(
-    el('strong', 'inapp-title', `当前在${appName}内置浏览器中，无法直接下载 Android 安装包`),
-    el('p', 'inapp-desc', '请点击右上角菜单「···」，选择「在浏览器打开」即可正常下载。浏览图库与长按保存原图不受影响。'),
-  );
-  const dismiss = el('button', 'btn-quiet', '先看图库');
-  dismiss.type = 'button';
-  dismiss.addEventListener('click', () => banner.remove());
-
-  inner.append(copy, dismiss);
-  banner.append(inner);
-  return banner;
-}
-
-function buildLightbox(): { dialog: HTMLDialogElement; open: (issue: IssueItem) => void } {
-  const dialog = el('dialog', 'lightbox');
-  dialog.setAttribute('aria-label', '原图预览');
-
-  const frame = el('div', 'lightbox-shell');
-  const top = el('div', 'lightbox-head');
-  const titleWrap = el('div');
-  const titleEl = el('h3', 'lightbox-title');
-  const metaEl = el('p', 'lightbox-meta');
-  titleWrap.append(titleEl, metaEl);
-
-  const closeBtn = el('button', 'btn-quiet', '关闭');
-  closeBtn.type = 'button';
-  closeBtn.addEventListener('click', () => dialog.close());
-  top.append(titleWrap, closeBtn);
-
-  const imgWrap = el('div', 'lightbox-stage');
-  const imgEl = el('img', 'lightbox-img');
-  imgEl.decoding = 'async';
-  imgWrap.append(imgEl);
-
-  const foot = el('div', 'lightbox-foot');
-  const creditEl = el('div', 'lightbox-credit');
-  const dlLink = el('a', 'btn-primary', '下载官方原图');
-  dlLink.setAttribute('download', '');
-  foot.append(creditEl, dlLink);
-
-  frame.append(top, imgWrap, foot);
-  dialog.append(frame);
-
-  dialog.addEventListener('click', (ev) => {
-    if (ev.target === dialog) dialog.close();
-  });
-
-  const open = (issue: IssueItem) => {
-    titleEl.textContent = issue.title;
-    metaEl.textContent = `${issue.date}  原图 ${issue.orig.w}×${issue.orig.h}（${formatBytes(issue.orig.size_bytes)}）`;
-    imgEl.src = issue.display.url;
-    imgEl.alt = `${issue.title} 壁纸预览`;
-    dlLink.href = issue.orig.url;
-    dlLink.download = `${issue.id}${issue.orig.url.slice(issue.orig.url.lastIndexOf('.'))}`;
-
-    creditEl.textContent = '';
-    if (issue.source_url) {
-      const link = el('a', 'text-link', `来源：${issue.source_credit}`);
-      link.href = issue.source_url;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      creditEl.append(link);
-    } else {
-      creditEl.textContent = `来源：${issue.source_credit}`;
-    }
-
-    if (typeof dialog.showModal === 'function') {
-      dialog.showModal();
-    } else {
-      dialog.setAttribute('open', 'open');
-    }
-  };
-
-  return { dialog, open };
-}
-
-function buildHero(
-  manifest: Manifest | null,
-  errorMsg: string | null,
-  config: ProjectConfig,
-  onRetry: () => void,
-  onOpenLightbox: (issue: IssueItem) => void,
-): HTMLElement {
-  const section = el('section', 'hero');
-  section.id = 'latest';
-
-  if (errorMsg) {
-    const empty = el('div', 'state-panel');
-    empty.append(
-      el('h1', 'hero-title', config.display_name),
-      el('p', 'state-reason', errorMsg),
-    );
-    const retry = el('button', 'btn-primary', '重新加载');
-    retry.type = 'button';
-    retry.addEventListener('click', onRetry);
-    empty.append(retry);
-    section.append(empty);
-    return section;
+  constructor(
+    private readonly root: HTMLElement,
+    private readonly config: ProjectConfig,
+    private manifest: Manifest | null,
+    private errorMsg: string | null,
+    private readonly onRetry: () => void,
+  ) {
+    this.scheme = resolveAutoScheme();
+    applyTheme(this.palette, this.scheme);
+    window.addEventListener('hashchange', () => this.render());
   }
 
-  const latest =
-    manifest?.issues.find((i) => i.id === manifest.latest_issue_id) ?? manifest?.issues[0] ?? null;
-
-  if (!latest) {
-    const empty = el('div', 'state-panel');
-    empty.append(
-      el('h1', 'hero-title', config.display_name),
-      el('p', 'state-reason', '当前还没有已发布的节气壁纸。安装下方客户端后，下一期官方新图上线时将自动同步。'),
-    );
-    const jump = el('a', 'btn-primary', '获取自动换壁纸工具');
-    jump.href = '#install';
-    empty.append(jump);
-    section.append(empty);
-    return section;
+  updateData(manifest: Manifest | null, errorMsg: string | null): void {
+    this.manifest = manifest;
+    this.errorMsg = errorMsg;
+    if (manifest && manifest.issues.length > 0) {
+      const idx = manifest.issues.findIndex((i) => i.id === manifest.latest_issue_id);
+      this.activeIssueIndex = idx >= 0 ? idx : 0;
+    }
+    this.render();
   }
 
-  const grid = el('div', 'hero-grid');
-
-  const mat = el('figure', 'hero-mat');
-  const trigger = el('button', 'mat-button');
-  trigger.type = 'button';
-  trigger.setAttribute('aria-label', `查看大图：${latest.title}`);
-  const img = el('img', 'hero-artwork');
-  img.src = latest.display.url;
-  img.alt = `${latest.title} 官方节气图`;
-  img.width = latest.display.w;
-  img.height = latest.display.h;
-  img.loading = 'eager';
-  trigger.append(img);
-  trigger.addEventListener('click', () => onOpenLightbox(latest));
-  mat.append(trigger);
-
-  const aside = el('div', 'hero-aside');
-  const seal = el('span', 'season-seal', latest.tags.term_name_zh ? `本期节气` : '最新一期');
-  const title = el('h1', 'hero-title', latest.title);
-  const dateLine = el('p', 'hero-date', latest.date);
-  const lead = el('p', 'hero-lead', config.tagline);
-
-  const specs = el('dl', 'spec-list');
-  const addSpec = (label: string, value: string, linkUrl?: string | null) => {
-    const row = el('div', 'spec-row');
-    row.append(el('dt', undefined, label));
-    const dd = el('dd');
-    if (linkUrl) {
-      const a = el('a', 'text-link', value);
-      a.href = linkUrl;
-      a.target = '_blank';
-      a.rel = 'noopener noreferrer';
-      dd.append(a);
-    } else {
-      dd.textContent = value;
-    }
-    row.append(dd);
-    specs.append(row);
-  };
-  addSpec('原图规格', `${latest.orig.w} × ${latest.orig.h}（${formatBytes(latest.orig.size_bytes)}）`);
-  addSpec('插画来源', latest.source_credit, latest.source_url);
-  if (manifest?.next_expected) {
-    const lbl = manifest.next_expected.label ? ` ${manifest.next_expected.label}` : '';
-    addSpec('预计下期', `${manifest.next_expected.date}${lbl}`);
+  private toggleScheme(): void {
+    this.scheme = this.scheme === 'day' ? 'night' : 'day';
+    applyTheme(this.palette, this.scheme);
+    const btn = this.root.querySelector('.scheme-toggle') as HTMLButtonElement | null;
+    if (btn) this.syncSchemeButton(btn);
   }
 
-  const actions = el('div', 'hero-actions');
-  const downloadOrig = el('a', 'btn-primary', '下载官方原图');
-  downloadOrig.href = latest.orig.url;
-  downloadOrig.download = `${latest.id}${latest.orig.url.slice(latest.orig.url.lastIndexOf('.'))}`;
+  private syncSchemeButton(btn: HTMLButtonElement): void {
+    btn.textContent = this.scheme === 'day' ? '☀ 日间' : '☾ 夜间';
+    btn.setAttribute('aria-label', this.scheme === 'day' ? '切换为夜间暗色' : '切换为日间亮色');
+  }
 
-  const toInstall = el('a', 'btn-secondary', '获取自动换壁纸工具');
-  toInstall.href = '#install';
-  actions.append(downloadOrig, toInstall);
-
-  aside.append(seal, title, dateLine, lead, specs, actions);
-  grid.append(mat, aside);
-  section.append(grid);
-  return section;
-}
-
-function buildInstallSection(manifest: Manifest | null, config: ProjectConfig): HTMLElement {
-  const section = el('section', 'install-section');
-  section.id = 'install';
-
-  const header = el('div', 'section-head');
-  header.append(
-    el('h2', 'section-title', '自动换壁纸'),
-    el('p', 'section-sub', '装好后只在首次选一次生效范围，此后每逢官方更新自动同步。无广告、不收费、源码公开。'),
-  );
-
-  const split = el('div', 'install-split');
-
-  // Column 1: Android APK
-  const androidCol = el('div', 'install-pane');
-  androidCol.append(el('h3', 'pane-title', 'Android 客户端'));
-  const rel = manifest?.app_release ?? null;
-  const repoUrl = safeExternalUrl(config.github_repo_url);
-
-  if (rel) {
-    androidCol.append(
-      el(
-        'p',
-        'pane-lead',
-        `按本机屏幕比例端侧裁切，默认使用高清展示版省流量，可在设置内开启原图与仅 Wi-Fi 下载。当前版本 v${rel.version_name}（${formatBytes(rel.size_bytes)}），支持 Android ${rel.min_sdk >= 26 ? '8.0' : rel.min_sdk} 及以上。`,
-      ),
-    );
-    const dlRow = el('div', 'pane-actions');
-    const dlBtn = el('a', 'btn-primary', `下载安装包 v${rel.version_name}`);
-    dlBtn.href = rel.apk_url;
-    dlBtn.download = '';
-    dlRow.append(dlBtn);
-    if (repoUrl) {
-      const ghLink = el('a', 'btn-secondary', '前往 GitHub 核对发布页');
-      ghLink.href = `${repoUrl.replace(/\/$/, '')}/releases`;
-      ghLink.target = '_blank';
-      ghLink.rel = 'noopener noreferrer';
-      dlRow.append(ghLink);
+  private applyPaletteFromImage(img: HTMLImageElement | null): void {
+    if (!img) return;
+    const extracted = extractPaletteFromImage(img);
+    if (extracted) {
+      this.palette = extracted;
+      applyTheme(this.palette, this.scheme);
     }
-    androidCol.append(dlRow);
+  }
 
-    if (rel.notes) {
-      androidCol.append(el('p', 'release-notes', `更新说明：${rel.notes}`));
-    }
+  render(): void {
+    document.title = this.config.display_name;
+    this.carousel?.destroy();
+    this.carousel = null;
+    this.root.textContent = '';
 
-    const checksumBox = el('div', 'checksum-box');
-    const addHashRow = (label: string, hash: string, btnLabel: string) => {
-      const row = el('div', 'hash-row');
-      const head = el('div', 'hash-head');
-      head.append(el('span', 'hash-label', label));
-      const copyBtn = el('button', 'btn-micro', btnLabel);
-      copyBtn.type = 'button';
-      copyBtn.addEventListener('click', () => void copyText(hash, copyBtn, btnLabel));
-      head.append(copyBtn);
-      const code = el('code', 'hash-code', hash);
-      row.append(head, code);
-      checksumBox.append(row);
-    };
+    // Ambient full-bleed color glow layer synced with active artwork
+    const ambient = el('div', 'ambient-backdrop');
+    ambient.setAttribute('aria-hidden', 'true');
+    ambient.append(el('div', 'ambient-orb orb-a'), el('div', 'ambient-orb orb-b'));
+    this.root.append(ambient);
 
-    if (config.signing_cert_sha256) {
-      addHashRow('签名证书 SHA-256 指纹（跨版本固定）', config.signing_cert_sha256, '复制证书指纹');
-    } else {
-      checksumBox.append(
-        el('p', 'hash-note', '正式签名证书指纹将在首版正式包发布后公示于此，并与 GitHub Release 同步校验。'),
+    const inApp = detectInAppBrowser(navigator.userAgent);
+    if (inApp) {
+      const tip = el('aside', 'inapp-pill');
+      tip.append(
+        el('span', undefined, `当前在${inApp}内置浏览器中，下载安装包请点右上角「···」选「在浏览器打开」`),
       );
+      const dismiss = el('button', 'inapp-dismiss', '知道了');
+      dismiss.type = 'button';
+      dismiss.addEventListener('click', () => tip.remove());
+      tip.append(dismiss);
+      this.root.append(tip);
     }
-    addHashRow('当前 APK 文件 SHA-256', rel.sha256, '复制文件校验值');
-    androidCol.append(checksumBox);
-  } else {
-    androidCol.append(
-      el('p', 'pane-lead', 'Android 安装包尚未随本批静态内容一同发布。你也可以直接通过公开仓库源码自行编译，或稍后回访下载签名版。'),
-    );
+
+    const noticeText = this.manifest?.notice ?? this.config.notice;
+    if (noticeText) {
+      const notice = el('div', 'notice-pill', noticeText);
+      notice.setAttribute('role', 'status');
+      this.root.append(notice);
+    }
+
+    // Floating minimal header: Heixiu + title on left, subtle day/night toggle on right
+    const header = el('header', 'top-chrome');
+    const brand = el('a', 'brand-link');
+    brand.href = '#/';
+    brand.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      navigateTo('home');
+    });
+    brand.append(createHeixiuIcon(32), el('span', 'brand-title', this.config.display_name));
+
+    const schemeBtn = el('button', 'scheme-toggle');
+    schemeBtn.type = 'button';
+    this.syncSchemeButton(schemeBtn);
+    schemeBtn.addEventListener('click', () => this.toggleScheme());
+
+    header.append(brand, schemeBtn);
+    this.root.append(header);
+
+    const route = currentRoute();
+    const main = el('main', route === 'home' ? 'home-stage' : 'subpage-stage');
+
+    if (route === 'android') {
+      main.append(buildAndroidSubpage(this.manifest, this.config, () => navigateTo('home')));
+    } else if (route === 'ios') {
+      main.append(buildIosSubpage(this.config, () => navigateTo('home')));
+    } else {
+      this.renderHome(main, inApp);
+    }
+
+    this.root.append(main, this.buildFooter());
+  }
+
+  private renderHome(main: HTMLElement, inApp: string | null): void {
+    const issues = this.manifest?.issues ?? [];
+
+    if (this.errorMsg) {
+      const panel = el('div', 'empty-center');
+      panel.append(
+        el('h1', 'active-title', this.config.display_name),
+        el('p', 'active-sub', this.errorMsg),
+      );
+      const retry = el('button', 'btn-accent', '重新加载');
+      retry.type = 'button';
+      retry.addEventListener('click', this.onRetry);
+      panel.append(retry);
+      main.append(panel);
+    } else if (issues.length === 0) {
+      const panel = el('div', 'empty-center');
+      panel.append(
+        el('h1', 'active-title', this.config.display_name),
+        el('p', 'active-sub', '首期官方节气图尚未发布，安装下方小工具后即可自动追更。'),
+      );
+      main.append(panel);
+    } else {
+      const galleryWrap = el('section', 'gallery-showcase');
+      galleryWrap.setAttribute('aria-label', '年度节气画廊');
+
+      const stage = el('div', 'carousel-stage');
+      stage.setAttribute('role', 'region');
+      stage.setAttribute('aria-label', '左右滑动浏览节气图');
+
+      // Centered minimalist caption with flanking arrows (never obstructing artworks!)
+      const caption = el('div', 'active-caption');
+      const titleRow = el('div', 'caption-row');
+      const titleEl = el('h1', 'active-title');
+
+      if (issues.length > 1) {
+        const prevBtn = el('button', 'caption-arrow', '‹');
+        prevBtn.type = 'button';
+        prevBtn.setAttribute('aria-label', '上一张节气图');
+        prevBtn.addEventListener('click', () => this.carousel?.step(-1));
+
+        const nextBtn = el('button', 'caption-arrow', '›');
+        nextBtn.type = 'button';
+        nextBtn.setAttribute('aria-label', '下一张节气图');
+        nextBtn.addEventListener('click', () => this.carousel?.step(1));
+
+        titleRow.append(prevBtn, titleEl, nextBtn);
+      } else {
+        titleRow.append(titleEl);
+      }
+
+      const metaRow = el('div', 'caption-meta-line');
+      const metaEl = el('span', 'active-sub');
+      const indexEl = el('span', 'active-counter');
+      metaRow.append(metaEl, indexEl);
+      caption.append(titleRow, metaRow);
+
+      galleryWrap.append(stage, caption);
+      main.append(galleryWrap);
+
+      const updateCaption = (issue: IssueItem, idx: number, imgEl: HTMLImageElement | null) => {
+        this.activeIssueIndex = idx;
+        titleEl.textContent = issue.title;
+        const isCurrentLatest = issue.id === this.manifest?.latest_issue_id;
+        metaEl.textContent = isCurrentLatest
+          ? `${issue.date} · 本期最新`
+          : issue.date;
+        indexEl.textContent = `${idx + 1} / ${issues.length}`;
+        this.applyPaletteFromImage(imgEl);
+      };
+
+      this.carousel = mountCircularGallery(stage, issues, {
+        initialIndex: this.activeIssueIndex,
+        onActiveChange: updateCaption,
+        onSelectCenter: (issue, imgEl) => openArtworkViewer(issue, imgEl),
+      });
+    }
+
+    // Direct clean symmetrical action dock: ONLY 2 balanced primary controls
+    const dock = el('section', 'client-dock');
+    dock.setAttribute('aria-label', '客户端入口');
+
+    const btnRow = el('div', 'dock-buttons');
+    const rel = this.manifest?.app_release ?? null;
+
+    if (rel && !inApp) {
+      const apkBtn = el('a', 'btn-accent dock-btn', '下载 Android 安装包');
+      apkBtn.href = rel.apk_url;
+      apkBtn.download = '';
+      btnRow.append(apkBtn);
+    } else {
+      const apkGuideBtn = el('a', 'btn-accent dock-btn', '下载 Android 安装包');
+      apkGuideBtn.href = '#/android';
+      apkGuideBtn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        navigateTo('android');
+      });
+      btnRow.append(apkGuideBtn);
+    }
+
+    const iosBtn = el('a', 'btn-glass dock-btn', 'iPhone 快捷指令指南');
+    iosBtn.href = '#/ios';
+    iosBtn.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      navigateTo('ios');
+    });
+    btnRow.append(iosBtn);
+    dock.append(btnRow);
+
+    if (rel) {
+      const verifyLink = el('a', 'dock-sublink', `Android v${rel.version_name} · 签名指纹与安装说明`);
+      verifyLink.href = '#/android';
+      verifyLink.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        navigateTo('android');
+      });
+      dock.append(verifyLink);
+    }
+
+    main.append(dock);
+  }
+
+  private buildFooter(): HTMLElement {
+    const footer = el('footer', 'quiet-footer');
+    const links = el('div', 'footer-nav');
+
+    const repoUrl = safeExternalUrl(this.config.github_repo_url);
     if (repoUrl) {
-      const ghLink = el('a', 'btn-secondary', '查看开源仓库与构建说明');
-      ghLink.href = repoUrl;
-      ghLink.target = '_blank';
-      ghLink.rel = 'noopener noreferrer';
-      androidCol.append(ghLink);
+      const gh = el('a', 'footer-link', 'GitHub 开源仓库');
+      gh.href = repoUrl;
+      gh.target = '_blank';
+      gh.rel = 'noopener noreferrer';
+      links.append(gh);
     }
+
+    const androidLink = el('a', 'footer-link', 'Android 校验说明');
+    androidLink.href = '#/android';
+    androidLink.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      navigateTo('android');
+    });
+
+    const iosLink = el('a', 'footer-link', 'iPhone 指南');
+    iosLink.href = '#/ios';
+    iosLink.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      navigateTo('ios');
+    });
+
+    links.append(androidLink, iosLink);
+    const copyright = el('p', 'footer-copyright', this.config.copyright_notice);
+
+    footer.append(links, copyright);
+    return footer;
   }
-
-  const installGuide = el('details', 'guide-details');
-  installGuide.append(el('summary', 'guide-summary', '首次侧载安装步骤（允许安装未知来源应用）'));
-  const installSteps = el('ol', 'step-list');
-  installSteps.append(
-    el('li', undefined, '若从小红书或微信点开，先点右上角「···」选择「在浏览器打开」，再用系统浏览器下载 APK。'),
-    el('li', undefined, '点击下载完成的安装包，系统提示风险时选择「允许来自此浏览器的应用」（小米/澎湃 OS 可在纯净模式提示中选单次授权）。'),
-    el('li', undefined, '首次打开应用时，按屏幕引导一次性选好壁纸生效范围、通知权限与后台保活白名单，后续即可自动换图。'),
-  );
-  installGuide.append(installSteps);
-  androidCol.append(installGuide);
-
-  // Column 2: iOS Shortcuts
-  const iosCol = el('div', 'install-pane');
-  iosCol.append(el('h3', 'pane-title', 'iPhone 快捷指令'));
-  iosCol.append(
-    el(
-      'p',
-      'pane-lead',
-      '受 iOS 系统限制，快捷指令无法后台监听推送，也无法导入未签名文件。通过「个人自动化」每天定时查一次接口，只在出现新一期或修正版时换图，不会覆盖你手动换好的壁纸。',
-    ),
-  );
-
-  const shortcutUrl = safeExternalUrl(config.ios_shortcut_url);
-  const iosEndpoint = `${config.site_url.replace(/\/$/, '')}/v1/ios/latest.json`;
-
-  const iosActions = el('div', 'pane-actions');
-  if (shortcutUrl) {
-    const icloudBtn = el('a', 'btn-primary', '一键导入 iCloud 快捷指令');
-    icloudBtn.href = shortcutUrl;
-    icloudBtn.target = '_blank';
-    icloudBtn.rel = 'noopener noreferrer';
-    iosActions.append(icloudBtn);
-  }
-  const copyEp = el('button', shortcutUrl ? 'btn-secondary' : 'btn-primary', '复制 iOS 接口地址');
-  copyEp.type = 'button';
-  copyEp.addEventListener('click', () => void copyText(iosEndpoint, copyEp, '复制 iOS 接口地址'));
-  iosActions.append(copyEp);
-  iosCol.append(iosActions);
-
-  const epRow = el('code', 'endpoint-code', iosEndpoint);
-  iosCol.append(epRow);
-
-  const steps = el('ol', 'step-list');
-  steps.append(
-    el('li', undefined, '在「快捷指令」新建指令：添加「获取 URL 内容」填入上方接口地址，再用「获取词典值」分别取出 issue_id、rev 与 display_url（想用原图则取 orig_url）。'),
-    el('li', undefined, '将「issue_id@rev」与 iCloud Drive 文件中保存的上一期标记比对；相同则直接停止，避免覆盖你自己手动换的壁纸。'),
-    el('li', undefined, '若不同，对取出的图片 URL 再执行一次「获取 URL 内容」，接「设定墙纸照片」，点选你正在使用的照片类锁屏，并展开关闭「显示预览」。最后把新标记写回文件。'),
-    el('li', undefined, '在「自动化」新建「特定时间」自动化（如每天 12:30），选「立即运行」并关闭「运行时通知」，绑定刚才的快捷指令即可。'),
-  );
-  iosCol.append(steps);
-
-  split.append(androidCol, iosCol);
-  section.append(header, split);
-  return section;
-}
-
-function buildGallery(
-  manifest: Manifest | null,
-  config: ProjectConfig,
-  onOpenLightbox: (issue: IssueItem) => void,
-): HTMLElement {
-  const section = el('section', 'gallery-section');
-  section.id = 'gallery';
-
-  const count = manifest?.issues.length ?? 0;
-  const header = el('div', 'section-head');
-  header.append(
-    el('h2', 'section-title', `近 ${config.retention_months} 个月图库`),
-    el('p', 'section-sub', count > 0 ? `共收录 ${count} 期官方节气图，点击任意一幅可查看大图并下载无损原图。` : '等待首期作品收录。'),
-  );
-  section.append(header);
-
-  if (!manifest || manifest.issues.length === 0) {
-    return section;
-  }
-
-  const grid = el('div', 'gallery-grid');
-  for (const issue of manifest.issues) {
-    const item = el('article', 'print-item');
-    const btn = el('button', 'print-button');
-    btn.type = 'button';
-    btn.setAttribute('aria-label', `查看 ${issue.title}（${issue.date}）`);
-
-    const frame = el('div', 'print-frame');
-    const img = el('img', 'print-thumb');
-    img.src = issue.thumb.url;
-    img.alt = `${issue.title} 节气图缩略图`;
-    img.width = issue.thumb.w;
-    img.height = issue.thumb.h;
-    img.loading = 'lazy';
-    img.decoding = 'async';
-    frame.append(img);
-
-    const caption = el('div', 'print-caption');
-    caption.append(
-      el('span', 'print-title', issue.title),
-      el('time', 'print-date', issue.date),
-    );
-
-    btn.append(frame, caption);
-    btn.addEventListener('click', () => onOpenLightbox(issue));
-    item.append(btn);
-    grid.append(item);
-  }
-
-  section.append(grid);
-  return section;
-}
-
-function buildFooter(config: ProjectConfig): HTMLElement {
-  const footer = el('footer', 'site-footer');
-  const inner = el('div', 'footer-inner');
-  inner.append(el('p', 'footer-copyright', config.copyright_notice));
-
-  const links = el('div', 'footer-links');
-  const repoUrl = safeExternalUrl(config.github_repo_url);
-  if (repoUrl) {
-    const repo = el('a', 'text-link', 'GitHub 开源仓库（支持 Fork 自建其他 IP 壁纸站）');
-    repo.href = repoUrl;
-    repo.target = '_blank';
-    repo.rel = 'noopener noreferrer';
-    links.append(repo);
-  }
-  inner.append(links);
-  footer.append(inner);
-  return footer;
-}
-
-export function renderApp(
-  root: HTMLElement,
-  config: ProjectConfig,
-  manifest: Manifest | null,
-  errorMsg: string | null,
-  onRetry: () => void,
-): void {
-  document.title = config.display_name;
-  root.textContent = '';
-
-  const inAppName = detectInAppBrowser(navigator.userAgent);
-  if (inAppName) {
-    root.append(buildInAppBanner(inAppName));
-  }
-
-  const noticeText = manifest?.notice ?? config.notice;
-  if (noticeText) {
-    const notice = el('div', 'site-notice', noticeText);
-    notice.setAttribute('role', 'status');
-    root.append(notice);
-  }
-
-  const topbar = el('header', 'topbar');
-  const topInner = el('div', 'topbar-inner');
-  const brand = el('a', 'brand');
-  brand.href = '#latest';
-  brand.append(createBrandMark(), el('span', 'brand-name', config.display_name));
-
-  const nav = el('nav', 'topnav');
-  nav.setAttribute('aria-label', '页面导航');
-  const mkNav = (href: string, label: string) => {
-    const a = el('a', 'nav-link', label);
-    a.href = href;
-    return a;
-  };
-  nav.append(mkNav('#latest', '本期节气'), mkNav('#install', '自动换壁纸'), mkNav('#gallery', '往期图库'));
-  topInner.append(brand, nav);
-  topbar.append(topInner);
-
-  const { dialog, open } = buildLightbox();
-
-  const main = el('main', 'page-main');
-  main.append(
-    buildHero(manifest, errorMsg, config, onRetry, open),
-    buildInstallSection(manifest, config),
-    buildGallery(manifest, config, open),
-  );
-
-  root.append(topbar, main, buildFooter(config), dialog);
 }

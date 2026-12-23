@@ -1,0 +1,35 @@
+import { describe, expect, it } from 'vitest';
+import { computeCardPose, projectMomentum, wrapIndex } from '../carousel';
+
+describe('circular coverflow carousel math', () => {
+  it('wraps negative and overflow indices seamlessly for circular looping', () => {
+    expect(wrapIndex(0, 24)).toBe(0);
+    expect(wrapIndex(-1, 24)).toBe(23);
+    expect(wrapIndex(24, 24)).toBe(0);
+    expect(wrapIndex(-5, 4)).toBe(3);
+    expect(wrapIndex(9, 4)).toBe(1);
+  });
+
+  it('projects fling momentum in the same sign as velocity', () => {
+    expect(projectMomentum(1000)).toBeGreaterThan(50);
+    expect(projectMomentum(-1000)).toBeLessThan(-50);
+    expect(projectMomentum(0)).toBe(0);
+  });
+
+  it('centers active card at full scale and tapers neighbors smoothly', () => {
+    const center = computeCardPose(0, 320);
+    const right1 = computeCardPose(1, 320);
+    const far = computeCardPose(3.2, 320);
+
+    expect(center.scale).toBeCloseTo(1, 4);
+    expect(center.opacity).toBeCloseTo(1, 4);
+    expect(center.translateX).toBeCloseTo(0, 4);
+
+    expect(right1.scale).toBeLessThan(1);
+    expect(right1.scale).toBeGreaterThan(0.75);
+    expect(right1.translateX).toBeGreaterThan(200);
+    expect(right1.opacity).toBeGreaterThan(0.5);
+
+    expect(far.opacity).toBe(0);
+  });
+});

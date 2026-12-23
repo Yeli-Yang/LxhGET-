@@ -1,6 +1,21 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect width="64" height="64" rx="16" fill="#111916"/>
-  <path d="M16 42V22l10 8h12l10-8v20c0 7-6 12-16 12s-16-5-16-12Z" fill="#15734E"/>
-  <circle cx="26" cy="37" r="3" fill="#F2F5F2"/>
-  <circle cx="38" cy="37" r="3" fill="#F2F5F2"/>
+  <defs>
+    <radialGradient id="hxGlow" cx="38%" cy="30%" r="68%">
+      <stop offset="0%" stop-color="#2D3238"/>
+      <stop offset="65%" stop-color="#141619"/>
+      <stop offset="100%" stop-color="#0A0B0D"/>
+    </radialGradient>
+  </defs>
+  <!-- Cute plump Heixiu ink-spirit silhouette -->
+  <path d="M32 10c-2.6 0-4.4 2.4-5.2 4.3C17.8 16.2 11 24.4 11 35c0 12.2 9.2 19 21 19s21-6.8 21-19c0-10.6-6.8-18.8-15.8-20.7C36.4 12.4 34.6 10 32 10Z" fill="url(#hxGlow)"/>
+  <!-- Little side ear puffs -->
+  <circle cx="15" cy="24" r="5.5" fill="#141619"/>
+  <circle cx="49" cy="24" r="5.5" fill="#141619"/>
+  <!-- Big bright expressive eyes -->
+  <ellipse cx="23.5" cy="35.5" rx="4.2" ry="4.8" fill="#FFFFFF"/>
+  <ellipse cx="40.5" cy="35.5" rx="4.2" ry="4.8" fill="#FFFFFF"/>
+  <circle cx="24.2" cy="35.8" r="2.2" fill="#141619"/>
+  <circle cx="41.2" cy="35.8" r="2.2" fill="#141619"/>
+  <circle cx="22.8" cy="34.1" r="1.1" fill="#FFFFFF"/>
+  <circle cx="39.8" cy="34.1" r="1.1" fill="#FFFFFF"/>
 </svg>
