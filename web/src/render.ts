@@ -1,8 +1,8 @@
-import { IssueItem, Manifest, safeExternalUrl } from './api';
+import { Manifest, safeExternalUrl } from './api';
 import { CarouselHandle, mountCircularGallery } from './carousel';
 import { ProjectConfig } from './config';
-import { createHeixiuIcon } from './heixiu';
 import { buildAndroidSubpage, buildIosSubpage } from './pages';
+import { buildAnnualSolarSlots, GallerySlot, getTodayCstIso } from './solarTerms';
 import {
   applyTheme,
   ColorScheme,
@@ -45,7 +45,7 @@ export class AppShell {
   private carousel: CarouselHandle | null = null;
   private scheme: ColorScheme;
   private palette: PaletteSeed = DEFAULT_PALETTE;
-  private activeIssueIndex = 0;
+  private activeSlotIndex: number | null = null;
 
   constructor(
     private readonly root: HTMLElement,
@@ -62,10 +62,7 @@ export class AppShell {
   updateData(manifest: Manifest | null, errorMsg: string | null): void {
     this.manifest = manifest;
     this.errorMsg = errorMsg;
-    if (manifest && manifest.issues.length > 0) {
-      const idx = manifest.issues.findIndex((i) => i.id === manifest.latest_issue_id);
-      this.activeIssueIndex = idx >= 0 ? idx : 0;
-    }
+    this.activeSlotIndex = null;
     this.render();
   }
 
@@ -88,6 +85,30 @@ export class AppShell {
       this.palette = extracted;
       applyTheme(this.palette, this.scheme);
     }
+  }
+
+  private buildGallerySlots(): { slots: GallerySlot[]; initialIndex: number } {
+    const issues = this.manifest?.issues ?? [];
+    if (this.config.cadence === 'solar_terms') {
+      const todayIso = getTodayCstIso();
+      const year = Number(todayIso.slice(0, 4));
+      return buildAnnualSolarSlots(year, issues, todayIso, this.manifest?.latest_issue_id ?? null);
+    }
+
+    const generic: GallerySlot[] = issues.map((issue) => ({
+      key: issue.id,
+      title: issue.title,
+      date: issue.date,
+      status: 'published',
+      daysUntil: 0,
+      issue,
+      termIndex: null,
+    }));
+    const idx = Math.max(
+      0,
+      generic.findIndex((s) => s.issue?.id === this.manifest?.latest_issue_id),
+    );
+    return { slots: generic, initialIndex: idx };
   }
 
   render(): void {
@@ -122,7 +143,7 @@ export class AppShell {
       this.root.append(notice);
     }
 
-    // Floating minimal header: Heixiu + title on left, subtle day/night toggle on right
+    // Minimal clean header: typography brand on left (zero ugly icon), day/night toggle on right
     const header = el('header', 'top-chrome');
     const brand = el('a', 'brand-link');
     brand.href = '#/';
@@ -130,7 +151,7 @@ export class AppShell {
       ev.preventDefault();
       navigateTo('home');
     });
-    brand.append(createHeixiuIcon(32), el('span', 'brand-title', this.config.display_name));
+    brand.append(el('span', 'brand-title', this.config.display_name));
 
     const schemeBtn = el('button', 'scheme-toggle');
     schemeBtn.type = 'button';
@@ -155,8 +176,6 @@ export class AppShell {
   }
 
   private renderHome(main: HTMLElement, inApp: string | null): void {
-    const issues = this.manifest?.issues ?? [];
-
     if (this.errorMsg) {
       const panel = el('div', 'empty-center');
       panel.append(
@@ -168,70 +187,78 @@ export class AppShell {
       retry.addEventListener('click', this.onRetry);
       panel.append(retry);
       main.append(panel);
-    } else if (issues.length === 0) {
-      const panel = el('div', 'empty-center');
-      panel.append(
-        el('h1', 'active-title', this.config.display_name),
-        el('p', 'active-sub', '首期官方节气图尚未发布，安装下方小工具后即可自动追更。'),
-      );
-      main.append(panel);
     } else {
-      const galleryWrap = el('section', 'gallery-showcase');
-      galleryWrap.setAttribute('aria-label', '年度节气画廊');
-
-      const stage = el('div', 'carousel-stage');
-      stage.setAttribute('role', 'region');
-      stage.setAttribute('aria-label', '左右滑动浏览节气图');
-
-      // Centered minimalist caption with flanking arrows (never obstructing artworks!)
-      const caption = el('div', 'active-caption');
-      const titleRow = el('div', 'caption-row');
-      const titleEl = el('h1', 'active-title');
-
-      if (issues.length > 1) {
-        const prevBtn = el('button', 'caption-arrow', '‹');
-        prevBtn.type = 'button';
-        prevBtn.setAttribute('aria-label', '上一张节气图');
-        prevBtn.addEventListener('click', () => this.carousel?.step(-1));
-
-        const nextBtn = el('button', 'caption-arrow', '›');
-        nextBtn.type = 'button';
-        nextBtn.setAttribute('aria-label', '下一张节气图');
-        nextBtn.addEventListener('click', () => this.carousel?.step(1));
-
-        titleRow.append(prevBtn, titleEl, nextBtn);
+      const { slots, initialIndex } = this.buildGallerySlots();
+      if (slots.length === 0) {
+        const panel = el('div', 'empty-center');
+        panel.append(
+          el('h1', 'active-title', this.config.display_name),
+          el('p', 'active-sub', '首期官方节气图尚未发布，安装下方小工具后即可自动追更。'),
+        );
+        main.append(panel);
       } else {
-        titleRow.append(titleEl);
+        const startIdx = this.activeSlotIndex ?? initialIndex;
+        const galleryWrap = el('section', 'gallery-showcase');
+        galleryWrap.setAttribute('aria-label', '年度节气画廊');
+
+        const stage = el('div', 'carousel-stage');
+        stage.setAttribute('role', 'region');
+        stage.setAttribute('aria-label', '左右滑动浏览年度 24 节气');
+
+        const caption = el('div', 'active-caption');
+        const titleRow = el('div', 'caption-row');
+        const titleEl = el('h1', 'active-title');
+
+        if (slots.length > 1) {
+          const prevBtn = el('button', 'caption-arrow', '‹');
+          prevBtn.type = 'button';
+          prevBtn.setAttribute('aria-label', '上一个节气');
+          prevBtn.addEventListener('click', () => this.carousel?.step(-1));
+
+          const nextBtn = el('button', 'caption-arrow', '›');
+          nextBtn.type = 'button';
+          nextBtn.setAttribute('aria-label', '下一个节气');
+          nextBtn.addEventListener('click', () => this.carousel?.step(1));
+
+          titleRow.append(prevBtn, titleEl, nextBtn);
+        } else {
+          titleRow.append(titleEl);
+        }
+
+        const metaRow = el('div', 'caption-meta-line');
+        const metaEl = el('span', 'active-sub');
+        const indexEl = el('span', 'active-counter');
+        metaRow.append(metaEl, indexEl);
+        caption.append(titleRow, metaRow);
+
+        galleryWrap.append(stage, caption);
+        main.append(galleryWrap);
+
+        const updateCaption = (slot: GallerySlot, idx: number, imgEl: HTMLImageElement | null) => {
+          this.activeSlotIndex = idx;
+          titleEl.textContent = slot.title;
+          if (slot.status === 'published' && slot.issue) {
+            const isCurrentLatest = slot.issue.id === this.manifest?.latest_issue_id;
+            metaEl.textContent = isCurrentLatest ? `${slot.date} · 本期最新` : slot.date;
+          } else if (slot.status === 'upcoming') {
+            const waitText = slot.daysUntil === 1 ? '明天到来' : `还有 ${slot.daysUntil} 天`;
+            metaEl.textContent = `${slot.date} · ${waitText}`;
+          } else {
+            metaEl.textContent = `${slot.date} · 暂未收录`;
+          }
+          indexEl.textContent = `${idx + 1} / ${slots.length}`;
+          this.applyPaletteFromImage(imgEl);
+        };
+
+        this.carousel = mountCircularGallery(stage, slots, {
+          initialIndex: startIdx,
+          onActiveChange: updateCaption,
+          onSelectCenter: (issue, imgEl) => openArtworkViewer(issue, imgEl),
+        });
       }
-
-      const metaRow = el('div', 'caption-meta-line');
-      const metaEl = el('span', 'active-sub');
-      const indexEl = el('span', 'active-counter');
-      metaRow.append(metaEl, indexEl);
-      caption.append(titleRow, metaRow);
-
-      galleryWrap.append(stage, caption);
-      main.append(galleryWrap);
-
-      const updateCaption = (issue: IssueItem, idx: number, imgEl: HTMLImageElement | null) => {
-        this.activeIssueIndex = idx;
-        titleEl.textContent = issue.title;
-        const isCurrentLatest = issue.id === this.manifest?.latest_issue_id;
-        metaEl.textContent = isCurrentLatest
-          ? `${issue.date} · 本期最新`
-          : issue.date;
-        indexEl.textContent = `${idx + 1} / ${issues.length}`;
-        this.applyPaletteFromImage(imgEl);
-      };
-
-      this.carousel = mountCircularGallery(stage, issues, {
-        initialIndex: this.activeIssueIndex,
-        onActiveChange: updateCaption,
-        onSelectCenter: (issue, imgEl) => openArtworkViewer(issue, imgEl),
-      });
     }
 
-    // Direct clean symmetrical action dock: ONLY 2 balanced primary controls
+    // Strictly TWO symmetrical primary buttons — zero extra subtitle links here
     const dock = el('section', 'client-dock');
     dock.setAttribute('aria-label', '客户端入口');
 
@@ -262,16 +289,6 @@ export class AppShell {
     btnRow.append(iosBtn);
     dock.append(btnRow);
 
-    if (rel) {
-      const verifyLink = el('a', 'dock-sublink', `Android v${rel.version_name} · 签名指纹与安装说明`);
-      verifyLink.href = '#/android';
-      verifyLink.addEventListener('click', (ev) => {
-        ev.preventDefault();
-        navigateTo('android');
-      });
-      dock.append(verifyLink);
-    }
-
     main.append(dock);
   }
 
@@ -288,23 +305,19 @@ export class AppShell {
       links.append(gh);
     }
 
-    const androidLink = el('a', 'footer-link', 'Android 校验说明');
+    const rel = this.manifest?.app_release ?? null;
+    const androidLabel = rel
+      ? `Android v${rel.version_name} · 签名指纹与安装说明`
+      : 'Android 校验与安装说明';
+    const androidLink = el('a', 'footer-link', androidLabel);
     androidLink.href = '#/android';
     androidLink.addEventListener('click', (ev) => {
       ev.preventDefault();
       navigateTo('android');
     });
+    links.append(androidLink);
 
-    const iosLink = el('a', 'footer-link', 'iPhone 指南');
-    iosLink.href = '#/ios';
-    iosLink.addEventListener('click', (ev) => {
-      ev.preventDefault();
-      navigateTo('ios');
-    });
-
-    links.append(androidLink, iosLink);
     const copyright = el('p', 'footer-copyright', this.config.copyright_notice);
-
     footer.append(links, copyright);
     return footer;
   }

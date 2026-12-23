@@ -1,4 +1,5 @@
 import { IssueItem } from './api';
+import { GallerySlot } from './solarTerms';
 
 export interface CardPose {
   translateX: number;
@@ -44,30 +45,35 @@ export function computeCardPose(signedDistance: number, spacingPx: number): Card
 
 export interface CarouselOptions {
   initialIndex: number;
-  onActiveChange: (issue: IssueItem, activeIdx: number, imgEl: HTMLImageElement | null) => void;
+  onActiveChange: (slot: GallerySlot, activeIdx: number, imgEl: HTMLImageElement | null) => void;
   onSelectCenter: (issue: IssueItem, imgEl: HTMLImageElement) => void;
 }
 
 export interface CarouselHandle {
   destroy: () => void;
   step: (delta: number) => void;
-  getActiveImage: () => HTMLImageElement | null;
 }
 
 interface SlotView {
   offset: number;
   el: HTMLElement;
   img: HTMLImageElement;
+  sheen: HTMLElement;
   badge: HTMLElement;
-  boundIssueIndex: number;
+  placeholder: HTMLElement;
+  phSeq: HTMLElement;
+  phTitle: HTMLElement;
+  phStatus: HTMLElement;
+  phDate: HTMLElement;
+  boundSlotKey: string;
 }
 
 export function mountCircularGallery(
   stageEl: HTMLElement,
-  issues: IssueItem[],
+  items: GallerySlot[],
   opts: CarouselOptions,
 ): CarouselHandle {
-  const count = issues.length;
+  const count = items.length;
   const prefersReduced =
     typeof window !== 'undefined' &&
     window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -94,20 +100,43 @@ export function mountCircularGallery(
     badge.className = 'gallery-card-hint';
     badge.textContent = '点击查看原图';
 
-    card.append(img, sheen, badge);
+    // Calm placeholder surface for upcoming (countdown) or not-yet-archived solar terms
+    const placeholder = document.createElement('div');
+    placeholder.className = 'slot-placeholder';
+    const phSeq = document.createElement('span');
+    phSeq.className = 'slot-ph-seq';
+    const phTitle = document.createElement('span');
+    phTitle.className = 'slot-ph-title';
+    const phStatus = document.createElement('span');
+    phStatus.className = 'slot-ph-countdown';
+    const phDate = document.createElement('span');
+    phDate.className = 'slot-ph-date';
+    placeholder.append(phSeq, phTitle, phStatus, phDate);
+
+    card.append(img, sheen, badge, placeholder);
     track.append(card);
-    return { offset, el: card, img, badge, boundIssueIndex: -1 };
+    return {
+      offset,
+      el: card,
+      img,
+      sheen,
+      badge,
+      placeholder,
+      phSeq,
+      phTitle,
+      phStatus,
+      phDate,
+      boundSlotKey: '',
+    };
   });
 
-  // Physics state (in continuous slide units)
   let position = opts.initialIndex;
   let target = opts.initialIndex;
-  let velocity = 0; // slide units per second
+  let velocity = 0;
   let rafId = 0;
   let lastTs = 0;
   let lastReportedIdx = -1;
 
-  // Pointer drag tracking
   let dragging = false;
   let dragMoved = false;
   let activePointerId: number | null = null;
@@ -118,19 +147,24 @@ export function mountCircularGallery(
 
   function getSpacingPx(): number {
     const w = stageEl.clientWidth || 1000;
-    if (w < 540) return Math.max(200, Math.round(w * 0.62));
-    if (w < 900) return Math.round(w * 0.40);
+    if (w < 460) return Math.max(210, Math.round(w * 0.68));
+    if (w < 640) return Math.round(w * 0.56);
+    if (w < 920) return Math.round(w * 0.39);
     return Math.min(340, Math.round(w * 0.29));
   }
 
-  function applyCardAspectFrame(slot: SlotView, issue: IssueItem): void {
+  function applyCardAspectFrame(view: SlotView, item: GallerySlot): void {
     const stageH = stageEl.clientHeight || 400;
     const stageW = stageEl.clientWidth || 1000;
     const maxH = Math.max(220, Math.round(stageH * 0.86));
-    const maxW = stageW < 540
-      ? Math.round(Math.min(stageW * 0.72, 290))
+    const maxW = stageW < 600
+      ? Math.round(Math.min(stageW * 0.72, 300))
       : Math.round(Math.min(stageW * 0.34, 380));
-    const aspect = issue.display.w / Math.max(1, issue.display.h);
+
+    // Published artwork uses true aspect ratio; reserved empty solar-term slots use 3:4 portrait mat
+    const aspect = item.issue
+      ? item.issue.display.w / Math.max(1, item.issue.display.h)
+      : 0.75;
 
     let cardH = maxH;
     let cardW = cardH * aspect;
@@ -140,55 +174,86 @@ export function mountCircularGallery(
     }
     const rw = Math.round(cardW);
     const rh = Math.round(cardH);
-    slot.el.style.width = `${rw}px`;
-    slot.el.style.height = `${rh}px`;
-    slot.el.style.marginLeft = `${Math.round(-rw / 2)}px`;
-    slot.el.style.marginTop = `${Math.round(-rh / 2)}px`;
+    view.el.style.width = `${rw}px`;
+    view.el.style.height = `${rh}px`;
+    view.el.style.marginLeft = `${Math.round(-rw / 2)}px`;
+    view.el.style.marginTop = `${Math.round(-rh / 2)}px`;
   }
 
-  function bindSlotContent(slot: SlotView, logicalIndex: number): void {
-    const issueIdx = wrapIndex(logicalIndex, count);
-    const issue = issues[issueIdx];
-    applyCardAspectFrame(slot, issue);
-    if (slot.boundIssueIndex === issueIdx) return;
-    slot.boundIssueIndex = issueIdx;
-    const isCenter = logicalIndex === Math.round(position);
-    // Load high-clarity display image for center/adjacent, crisp thumb for far edges
-    const desiredSrc = isCenter ? issue.display.url : issue.thumb.url;
-    if (slot.img.dataset.src !== desiredSrc) {
-      slot.img.dataset.src = desiredSrc;
-      slot.img.src = desiredSrc;
+  function bindSlotContent(view: SlotView, logicalIndex: number): void {
+    const idx = wrapIndex(logicalIndex, count);
+    const item = items[idx];
+    applyCardAspectFrame(view, item);
+
+    const bindKey = `${idx}:${item.status}:${item.issue?.id ?? ''}`;
+    view.el.dataset.logicalIndex = String(logicalIndex);
+
+    if (view.boundSlotKey === bindKey) return;
+    view.boundSlotKey = bindKey;
+
+    if (item.issue) {
+      view.el.classList.remove('is-locked');
+      view.img.style.display = 'block';
+      view.sheen.style.display = 'block';
+      view.badge.style.display = '';
+      view.placeholder.style.display = 'none';
+
+      const isCenter = logicalIndex === Math.round(position);
+      const desiredSrc = isCenter ? item.issue.display.url : item.issue.thumb.url;
+      if (view.img.dataset.src !== desiredSrc) {
+        view.img.dataset.src = desiredSrc;
+        view.img.src = desiredSrc;
+      }
+      view.img.alt = `${item.title} 节气图`;
+      view.el.setAttribute('aria-disabled', 'false');
+    } else {
+      view.el.classList.add('is-locked');
+      view.img.style.display = 'none';
+      view.img.removeAttribute('src');
+      delete view.img.dataset.src;
+      view.sheen.style.display = 'none';
+      view.badge.style.display = 'none';
+      view.placeholder.style.display = 'flex';
+
+      view.phSeq.textContent = item.termIndex ? `第 ${String(item.termIndex).padStart(2, '0')} 节气` : '待发布';
+      view.phTitle.textContent = item.title;
+      if (item.status === 'upcoming') {
+        view.phStatus.textContent = item.daysUntil === 1 ? '明天到来' : `还有 ${item.daysUntil} 天`;
+        view.phStatus.classList.add('is-upcoming');
+      } else {
+        view.phStatus.textContent = '暂未收录';
+        view.phStatus.classList.remove('is-upcoming');
+      }
+      view.phDate.textContent = item.date;
+      view.el.setAttribute('aria-disabled', 'true');
     }
-    slot.img.alt = `${issue.title} 节气图`;
-    slot.el.dataset.logicalIndex = String(logicalIndex);
   }
 
   function renderFrame(): void {
     const spacing = getSpacingPx();
     const baseIndex = Math.round(position);
 
-    for (const slot of slots) {
-      const logicalIndex = baseIndex + slot.offset;
-      bindSlotContent(slot, logicalIndex);
+    for (const view of slots) {
+      const logicalIndex = baseIndex + view.offset;
+      bindSlotContent(view, logicalIndex);
 
       const d = logicalIndex - position;
       const pose = computeCardPose(d, spacing);
       const isCenter = Math.abs(d) < 0.32;
 
-      slot.el.style.transform =
+      view.el.style.transform =
         `translate3d(${pose.translateX.toFixed(2)}px, 0, ${pose.translateZ.toFixed(1)}px) ` +
         `scale(${pose.scale.toFixed(4)}) rotateY(${pose.rotateY.toFixed(2)}deg)`;
-      slot.el.style.opacity = pose.opacity.toFixed(3);
-      slot.el.style.zIndex = String(pose.zIndex);
-      slot.el.classList.toggle('is-center', isCenter);
-      slot.el.style.pointerEvents = pose.opacity < 0.08 ? 'none' : 'auto';
+      view.el.style.opacity = pose.opacity.toFixed(3);
+      view.el.style.zIndex = String(pose.zIndex);
+      view.el.classList.toggle('is-center', isCenter);
+      view.el.style.pointerEvents = pose.opacity < 0.08 ? 'none' : 'auto';
 
-      // Upgrade centered card to crisp display resolution once settled near center
-      if (isCenter) {
-        const issue = issues[wrapIndex(logicalIndex, count)];
-        if (slot.img.dataset.src !== issue.display.url) {
-          slot.img.dataset.src = issue.display.url;
-          slot.img.src = issue.display.url;
+      const item = items[wrapIndex(logicalIndex, count)];
+      if (isCenter && item.issue) {
+        if (view.img.dataset.src !== item.issue.display.url) {
+          view.img.dataset.src = item.issue.display.url;
+          view.img.src = item.issue.display.url;
         }
       }
     }
@@ -197,18 +262,21 @@ export function mountCircularGallery(
     if (activeIdx !== lastReportedIdx) {
       lastReportedIdx = activeIdx;
       const centerSlot = slots.find((s) => s.offset === 0) ?? slots[0];
-      opts.onActiveChange(issues[activeIdx], activeIdx, centerSlot?.img ?? null);
+      const item = items[activeIdx];
+      opts.onActiveChange(item, activeIdx, item.issue ? centerSlot.img : null);
     }
   }
 
-  // Trigger palette extraction once center image finishes loading
-  for (const slot of slots) {
-    slot.img.addEventListener('load', () => {
+  for (const view of slots) {
+    view.img.addEventListener('load', () => {
       const baseIndex = Math.round(position);
-      const logicalIndex = Number(slot.el.dataset.logicalIndex);
+      const logicalIndex = Number(view.el.dataset.logicalIndex);
       if (logicalIndex === baseIndex) {
         const activeIdx = wrapIndex(baseIndex, count);
-        opts.onActiveChange(issues[activeIdx], activeIdx, slot.img);
+        const item = items[activeIdx];
+        if (item.issue) {
+          opts.onActiveChange(item, activeIdx, view.img);
+        }
       }
     });
   }
@@ -223,7 +291,6 @@ export function mountCircularGallery(
         position = target;
         velocity = 0;
       } else {
-        // Spring physics (response ~0.38s, damping ratio ~0.88)
         const stiffness = 220;
         const damping = 26;
         const disp = position - target;
@@ -266,8 +333,6 @@ export function mountCircularGallery(
 
   function onPointerDown(ev: PointerEvent): void {
     if (ev.button !== 0 && ev.pointerType === 'mouse') return;
-    // Ignore clicks on nav arrow buttons inside stage
-    if ((ev.target as HTMLElement)?.closest('.carousel-arrow')) return;
 
     dragging = true;
     dragMoved = false;
@@ -285,7 +350,7 @@ export function mountCircularGallery(
     try {
       stageEl.setPointerCapture(ev.pointerId);
     } catch {
-      // ignore if capture unsupported
+      // ignore
     }
     ensureRunning();
   }
@@ -297,9 +362,7 @@ export function mountCircularGallery(
 
     const spacing = getSpacingPx();
     if (count === 1) {
-      // Soft Apple rubber-banding when only 1 artwork exists
-      const rubber = (dx * 0.25) / spacing;
-      position = dragStartPos - rubber;
+      position = dragStartPos - (dx * 0.25) / spacing;
     } else {
       position = dragStartPos - dx / spacing;
     }
@@ -321,15 +384,17 @@ export function mountCircularGallery(
     }
 
     if (!dragMoved) {
-      // Tap / Click interaction!
       if (downSlotOffset !== null && downSlotOffset !== 0 && count > 1) {
+        // Side card tap smoothly brings that slot into focus so users can browse the 24-term wheel
         target = Math.round(position) + downSlotOffset;
         ensureRunning();
       } else if (downSlotOffset === 0) {
-        const centerSlot = slots.find((s) => s.offset === 0) ?? slots[0];
         const activeIdx = wrapIndex(Math.round(position), count);
-        if (centerSlot) {
-          opts.onSelectCenter(issues[activeIdx], centerSlot.img);
+        const item = items[activeIdx];
+        // Upcoming or unpublished slots CANNOT be clicked to open zoom modal
+        if (item.issue) {
+          const centerSlot = slots.find((s) => s.offset === 0) ?? slots[0];
+          opts.onSelectCenter(item.issue, centerSlot.img);
         }
       }
       return;
@@ -341,7 +406,6 @@ export function mountCircularGallery(
       return;
     }
 
-    // Compute release velocity from recent pointer samples
     let vxPxPerSec = 0;
     if (history.length >= 2) {
       const first = history[0];
@@ -353,14 +417,12 @@ export function mountCircularGallery(
     const spacing = getSpacingPx();
     const projectedPx = projectMomentum(vxPxPerSec, 0.99);
     const projectedSlideDelta = -projectedPx / spacing;
-    // Clamp a single fling to at most 3 slides so it stays controlled and legible
-    const clampedDelta = Math.max(-3, Math.min(3, projectedSlideDelta));
+    const clampedDelta = Math.max(-4, Math.min(4, projectedSlideDelta));
     target = Math.round(position + clampedDelta);
     velocity = Math.max(-14, Math.min(14, -vxPxPerSec / spacing));
     ensureRunning();
   }
 
-  // Horizontal mouse wheel / trackpad swipe
   let wheelLockUntil = 0;
   function onWheel(ev: WheelEvent): void {
     if (count <= 1) return;
@@ -382,10 +444,11 @@ export function mountCircularGallery(
       step(-1);
     } else if (ev.key === 'Enter' || ev.key === ' ') {
       const activeIdx = wrapIndex(Math.round(position), count);
+      const item = items[activeIdx];
       const centerSlot = slots.find((s) => s.offset === 0) ?? slots[0];
-      if (centerSlot && document.activeElement === centerSlot.el) {
+      if (item.issue && centerSlot && document.activeElement === centerSlot.el) {
         ev.preventDefault();
-        opts.onSelectCenter(issues[activeIdx], centerSlot.img);
+        opts.onSelectCenter(item.issue, centerSlot.img);
       }
     }
   }
@@ -400,12 +463,10 @@ export function mountCircularGallery(
   stageEl.addEventListener('keydown', onKeyDown);
   window.addEventListener('resize', onResize);
 
-  // Initial render
   renderFrame();
 
   return {
     step,
-    getActiveImage: () => (slots.find((s) => s.offset === 0) ?? slots[0])?.img ?? null,
     destroy: () => {
       if (rafId) cancelAnimationFrame(rafId);
       stageEl.removeEventListener('pointerdown', onPointerDown);
