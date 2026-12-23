@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings">设置</string>
+    <string name="apply_now">设为壁纸</string>
+    <string name="save_original">保存原图</string>
+    <string name="open_site">在浏览器打开官网</string>
+    <string name="retry">重试</string>
+    <string name="gallery_heading">往期图库</string>
+    <string name="target_both">锁屏 + 桌面</string>
+    <string name="target_lock">仅锁屏</string>
+    <string name="target_home">仅桌面</string>
+</resources>
