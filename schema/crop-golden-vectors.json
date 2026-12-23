@@ -1,0 +1,97 @@
+{
+  "schema_version": 1,
+  "rounding": "half_up",
+  "clip_epsilon_px": 1.0,
+  "vectors": [
+    {
+      "name": "square_on_20_9_centered",
+      "src_w": 2000,
+      "src_h": 2000,
+      "dst_w": 1080,
+      "dst_h": 2400,
+      "box": { "x": 0.35, "y": 0.25, "w": 0.30, "h": 0.50 },
+      "expected": { "x": 550, "y": 0, "w": 900, "h": 2000, "clipped": false }
+    },
+    {
+      "name": "square_on_20_9_left_edge",
+      "src_w": 2000,
+      "src_h": 2000,
+      "dst_w": 1080,
+      "dst_h": 2400,
+      "box": { "x": 0.02, "y": 0.30, "w": 0.20, "h": 0.40 },
+      "expected": { "x": 0, "y": 0, "w": 900, "h": 2000, "clipped": false }
+    },
+    {
+      "name": "square_on_20_9_right_edge",
+      "src_w": 2000,
+      "src_h": 2000,
+      "dst_w": 1080,
+      "dst_h": 2400,
+      "box": { "x": 0.78, "y": 0.20, "w": 0.20, "h": 0.50 },
+      "expected": { "x": 1100, "y": 0, "w": 900, "h": 2000, "clipped": false }
+    },
+    {
+      "name": "square_on_20_9_subject_too_wide",
+      "src_w": 2000,
+      "src_h": 2000,
+      "dst_w": 1080,
+      "dst_h": 2400,
+      "box": { "x": 0.15, "y": 0.20, "w": 0.70, "h": 0.50 },
+      "expected": { "x": 550, "y": 0, "w": 900, "h": 2000, "clipped": true }
+    },
+    {
+      "name": "portrait_3_4_on_21_9_narrow",
+      "src_w": 1500,
+      "src_h": 2000,
+      "dst_w": 1080,
+      "dst_h": 2520,
+      "box": { "x": 0.25, "y": 0.20, "w": 0.30, "h": 0.60 },
+      "expected": { "x": 171, "y": 0, "w": 857, "h": 2000, "clipped": false }
+    },
+    {
+      "name": "portrait_3_4_on_landscape_tablet",
+      "src_w": 1500,
+      "src_h": 2000,
+      "dst_w": 2560,
+      "dst_h": 1600,
+      "box": { "x": 0.20, "y": 0.10, "w": 0.60, "h": 0.30 },
+      "expected": { "x": 0, "y": 31, "w": 1500, "h": 938, "clipped": false }
+    },
+    {
+      "name": "portrait_3_4_on_foldable_inner",
+      "src_w": 1500,
+      "src_h": 2000,
+      "dst_w": 1812,
+      "dst_h": 2176,
+      "box": { "x": 0.10, "y": 0.65, "w": 0.80, "h": 0.30 },
+      "expected": { "x": 0, "y": 199, "w": 1500, "h": 1801, "clipped": false }
+    },
+    {
+      "name": "landscape_16_9_on_iphone_19_5_9",
+      "src_w": 3840,
+      "src_h": 2160,
+      "dst_w": 1170,
+      "dst_h": 2532,
+      "box": { "x": 0.60, "y": 0.10, "w": 0.25, "h": 0.80 },
+      "expected": { "x": 2285, "y": 0, "w": 998, "h": 2160, "clipped": false }
+    },
+    {
+      "name": "ultra_tall_9_21_on_landscape_16_9_clipped",
+      "src_w": 900,
+      "src_h": 2100,
+      "dst_w": 1920,
+      "dst_h": 1080,
+      "box": { "x": 0.10, "y": 0.10, "w": 0.80, "h": 0.80 },
+      "expected": { "x": 0, "y": 797, "w": 900, "h": 506, "clipped": true }
+    },
+    {
+      "name": "exact_ratio_full_subject",
+      "src_w": 1080,
+      "src_h": 2400,
+      "dst_w": 1080,
+      "dst_h": 2400,
+      "box": { "x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0 },
+      "expected": { "x": 0, "y": 0, "w": 1080, "h": 2400, "clipped": false }
+    }
+  ]
+}

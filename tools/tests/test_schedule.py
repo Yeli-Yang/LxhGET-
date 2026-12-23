@@ -1,0 +1,55 @@
+from datetime import date
+import pytest
+
+from lxh_tool.schedule import compute_next_expected, get_solar_term_by_key
+
+
+def test_next_expected_cross_year_dongzhi_to_xiaohan():
+    # On 2026-12-22 (Dongzhi already published), next expected should be 2027-01-05 Xiaohan
+    nxt = compute_next_expected("solar_terms", from_date=date(2026, 12, 23))
+    assert nxt is not None
+    assert nxt["date"] == "2027-01-05"
+    assert nxt["label"] == "小寒"
+    # Window starts 1 day before at 08:00 CST (00:00 UTC), ends 2 days after at 23:00 CST (15:00 UTC)
+    assert nxt["window_start"] == "2027-01-04T00:00:00Z"
+    assert nxt["window_end"] == "2027-01-07T15:00:00Z"
+
+
+def test_next_expected_on_term_day_returns_current_if_not_yet_published():
+    # On 2026-12-22 itself with no issue yet on that date, returns 2026-12-22 Dongzhi
+    nxt = compute_next_expected("solar_terms", from_date=date(2026, 12, 22))
+    assert nxt is not None
+    assert nxt["date"] == "2026-12-22"
+    assert nxt["label"] == "冬至"
+
+
+def test_next_expected_skips_already_published_latest_date():
+    # Even on 2026-12-22, if latest published issue already has date=2026-12-22, advance to 2027-01-05
+    nxt = compute_next_expected(
+        "solar_terms",
+        from_date=date(2026, 12, 22),
+        latest_issue_date=date(2026, 12, 22),
+    )
+    assert nxt is not None
+    assert nxt["date"] == "2027-01-05"
+    assert nxt["label"] == "小寒"
+
+
+def test_next_expected_cadence_none_returns_none():
+    assert compute_next_expected("none", from_date=date(2026, 12, 22)) is None
+
+
+def test_next_expected_covers_2025_to_2045():
+    first = compute_next_expected("solar_terms", from_date=date(2025, 1, 1))
+    assert first is not None and first["date"] == "2025-01-05"
+    last = compute_next_expected("solar_terms", from_date=date(2040, 12, 15))
+    assert last is not None and last["date"] == "2040-12-21"
+    future = compute_next_expected("solar_terms", from_date=date(2045, 1, 1))
+    assert future is not None and future["date"] == "2045-01-05"
+
+
+def test_solar_term_lookup():
+    term = get_solar_term_by_key("dongzhi")
+    assert term is not None
+    assert term["name_zh"] == "冬至"
+    assert get_solar_term_by_key("nonexistent") is None

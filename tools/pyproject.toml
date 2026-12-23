@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lxh-tool"
+version = "1.0.0"
+description = "Deterministic preview, staging, verification, and repo-hygiene CLI for LxhGET-"
+requires-python = ">=3.10"
+dependencies = [
+  "Pillow>=10.0.0",
+  "jsonschema>=4.20.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0.0",
+]
+
+[project.scripts]
+lxh-tool = "lxh_tool.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["lxh_tool*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

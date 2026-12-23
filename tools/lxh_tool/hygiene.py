@@ -1,0 +1,78 @@
+"""Public repository hygiene scanner: whitelist-only images, zero secrets/keys/qa leaks."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+IGNORED_DIRS = {
+    ".git",
+    ".venv",
+    "node_modules",
+    "dist",
+    ".gradle",
+    "build",
+    ".pytest_cache",
+    "__pycache__",
+    ".wrangler",
+    ".superpowers",
+}
+
+FORBIDDEN_EXTS = {".jks", ".keystore", ".p12", ".pem", ".key"}
+FORBIDDEN_FILENAMES = {
+    ".env",
+    "google-services.json",
+    "local.properties",
+}
+
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".ico", ".avif", ".svg"}
+
+# Strict allowlist of public repo image paths (SVG icons only; zero raster artwork)
+ALLOWED_IMAGE_PREFIXES = (
+    "web/public/",
+)
+ALLOWED_IMAGE_EXTS_IN_PREFIX = {".svg"}
+
+
+def check_repo_hygiene(repo_root: Path) -> tuple[dict[str, Any], list[str], list[str]]:
+    """Scan repo_root for secrets, keystores, QA previews, or non-allowlisted image files."""
+    errors: list[str] = []
+    warnings: list[str] = []
+    scanned = 0
+
+    if not repo_root.exists() or not repo_root.is_dir():
+        return {}, warnings, [f"Repository root not found: {repo_root}"]
+
+    for path in sorted(repo_root.rglob("*")):
+        rel = path.relative_to(repo_root)
+        if any(part in IGNORED_DIRS for part in rel.parts):
+            continue
+        if path.is_dir():
+            if path.name.lower() == "qa":
+                errors.append(f"Forbidden QA directory in public repo: {rel.as_posix()}")
+            continue
+
+        scanned += 1
+        rel_posix = rel.as_posix()
+        name_lower = path.name.lower()
+        ext_lower = path.suffix.lower()
+
+        if name_lower.startswith("qa_"):
+            errors.append(f"Forbidden QA preview file in public repo: {rel_posix}")
+            continue
+
+        if ext_lower in FORBIDDEN_EXTS or name_lower in FORBIDDEN_FILENAMES or name_lower.startswith(".env."):
+            errors.append(f"Forbidden secret/key/env file in public repo: {rel_posix}")
+            continue
+
+        if ext_lower in IMAGE_EXTS:
+            allowed = (
+                any(rel_posix.startswith(prefix) for prefix in ALLOWED_IMAGE_PREFIXES)
+                and ext_lower in ALLOWED_IMAGE_EXTS_IN_PREFIX
+            )
+            if not allowed:
+                errors.append(
+                    f"Non-allowlisted image file in public repo (only SVG under web/public/ allowed): {rel_posix}"
+                )
+
+    return {"repo": str(repo_root.resolve()), "scanned_files": scanned}, warnings, errors
