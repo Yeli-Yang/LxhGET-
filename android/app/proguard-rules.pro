@@ -1,0 +1,4 @@
+-keepattributes Signature,InnerClasses,EnclosingMethod
+-keep class cn.yeliyang.lxhwallpaper.worker.SyncWorker { *; }
+-dontwarn okio.**
+-dontwarn okhttp3.**

@@ -1,0 +1,201 @@
+package cn.yeliyang.lxhwallpaper.data
+
+import cn.yeliyang.lxhwallpaper.domain.IssueRef
+import cn.yeliyang.lxhwallpaper.domain.SubjectBox
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class ImageVariant(
+    val url: String,
+    val w: Int,
+    val h: Int,
+    val mime: String,
+    val sizeBytes: Long,
+    val sha256: String,
+)
+
+data class IssueItem(
+    val id: String,
+    val date: String,
+    val title: String,
+    val rev: Int,
+    val publishedAt: String,
+    val sourceCredit: String,
+    val sourceUrl: String?,
+    val subjectBox: SubjectBox,
+    val thumb: ImageVariant,
+    val display: ImageVariant,
+    val orig: ImageVariant,
+) {
+    fun asRef(): IssueRef = IssueRef(id = id, rev = rev)
+}
+
+data class NextExpected(
+    val date: String,
+    val windowStart: String,
+    val windowEnd: String,
+    val label: String? = null,
+)
+
+data class PollPolicy(
+    val windowIntervalMin: Int = 45,
+    val idleIntervalHours: Int = 24,
+    val jitterMin: Int = 15,
+    val quietStartHour: Int = 23,
+    val quietEndHour: Int = 8,
+    val minIntervalMin: Int = 30,
+)
+
+data class AppRelease(
+    val versionCode: Int,
+    val versionName: String,
+    val apkUrl: String,
+    val sha256: String,
+    val sizeBytes: Long,
+    val minSdk: Int,
+    val notes: String,
+)
+
+data class Manifest(
+    val schemaVersion: Int,
+    val generatedAt: String,
+    val siteUrl: String,
+    val latestIssueId: String?,
+    val nextExpected: NextExpected?,
+    val poll: PollPolicy,
+    val notice: String?,
+    val appRelease: AppRelease?,
+    val issues: List<IssueItem>,
+) {
+    fun latestIssue(): IssueItem? {
+        if (issues.isEmpty()) return null
+        return issues.firstOrNull { it.id == latestIssueId } ?: issues.first()
+    }
+}
+
+object ManifestParser {
+
+    private val SHA_REGEX = Regex("^[0-9a-f]{64}$")
+
+    fun parse(rawJson: String): Manifest {
+        val root = JSONObject(rawJson)
+        val schemaVersion = root.optInt("schema_version", -1)
+        require(schemaVersion == 1) { "Unsupported manifest schema_version=$schemaVersion" }
+
+        val issuesArr = root.getJSONArray("issues")
+        val issues = ArrayList<IssueItem>(issuesArr.length())
+        for (i in 0 until issuesArr.length()) {
+            issues.add(parseIssue(issuesArr.getJSONObject(i)))
+        }
+
+        val nextObj = root.optJSONObject("next_expected")
+        val nextExpected = nextObj?.let {
+            NextExpected(
+                date = it.getString("date"),
+                windowStart = it.getString("window_start"),
+                windowEnd = it.getString("window_end"),
+                label = it.optString("label", "").ifBlank { null },
+            )
+        }
+
+        val pollObj = root.optJSONObject("poll")
+        val poll = if (pollObj != null) {
+            val quiet = pollObj.optJSONArray("quiet_hours_local")
+            val qStart = if (quiet != null && quiet.length() == 2) quiet.optInt(0, 23) else 23
+            val qEnd = if (quiet != null && quiet.length() == 2) quiet.optInt(1, 8) else 8
+            PollPolicy(
+                windowIntervalMin = pollObj.optInt("window_interval_min", 45),
+                idleIntervalHours = pollObj.optInt("idle_interval_hours", 24),
+                jitterMin = pollObj.optInt("jitter_min", 15),
+                quietStartHour = qStart,
+                quietEndHour = qEnd,
+                minIntervalMin = pollObj.optInt("min_interval_min", 30),
+            )
+        } else {
+            PollPolicy()
+        }
+
+        val relObj = root.optJSONObject("app_release")
+        val appRelease = relObj?.let {
+            AppRelease(
+                versionCode = it.getInt("version_code"),
+                versionName = it.getString("version_name"),
+                apkUrl = requireRelativePath(it.getString("apk_url"), "/downloads/app/"),
+                sha256 = requireSha256(it.getString("sha256")),
+                sizeBytes = it.getLong("size_bytes"),
+                minSdk = it.optInt("min_sdk", 26),
+                notes = it.optString("notes", ""),
+            )
+        }
+
+        val latestId = if (root.isNull("latest_issue_id")) null else root.optString("latest_issue_id", "").ifBlank { null }
+        val notice = if (root.isNull("notice")) null else root.optString("notice", "").ifBlank { null }
+
+        return Manifest(
+            schemaVersion = schemaVersion,
+            generatedAt = root.optString("generated_at", ""),
+            siteUrl = root.optString("site_url", ""),
+            latestIssueId = latestId,
+            nextExpected = nextExpected,
+            poll = poll,
+            notice = notice,
+            appRelease = appRelease,
+            issues = issues,
+        )
+    }
+
+    private fun parseIssue(obj: JSONObject): IssueItem {
+        val sb = obj.getJSONObject("subject_box")
+        val x = sb.getDouble("x")
+        val y = sb.getDouble("y")
+        val w = sb.getDouble("w")
+        val h = sb.getDouble("h")
+        require(x in 0.0..1.0 && y in 0.0..1.0 && w > 0.0 && h > 0.0 && x + w <= 1.0001 && y + h <= 1.0001) {
+            "Invalid subject_box bounds"
+        }
+
+        val rawSourceUrl = if (obj.isNull("source_url")) null else obj.optString("source_url", "").ifBlank { null }
+        val safeSourceUrl = rawSourceUrl?.takeIf { it.startsWith("https://") }
+
+        return IssueItem(
+            id = obj.getString("id"),
+            date = obj.getString("date"),
+            title = obj.getString("title"),
+            rev = obj.optInt("rev", 1).coerceAtLeast(1),
+            publishedAt = obj.optString("published_at", ""),
+            sourceCredit = obj.optString("source_credit", ""),
+            sourceUrl = safeSourceUrl,
+            subjectBox = SubjectBox(x = x, y = y, w = w, h = h),
+            thumb = parseVariant(obj.getJSONObject("thumb")),
+            display = parseVariant(obj.getJSONObject("display")),
+            orig = parseVariant(obj.getJSONObject("orig")),
+        )
+    }
+
+    private fun parseVariant(obj: JSONObject): ImageVariant {
+        val url = requireRelativePath(obj.getString("url"), "/assets/issues/")
+        val w = obj.getInt("w")
+        val h = obj.getInt("h")
+        val sizeBytes = obj.getLong("size_bytes")
+        require(w > 0 && h > 0 && sizeBytes > 0) { "Invalid image variant metrics" }
+        return ImageVariant(
+            url = url,
+            w = w,
+            h = h,
+            mime = obj.getString("mime"),
+            sizeBytes = sizeBytes,
+            sha256 = requireSha256(obj.getString("sha256")),
+        )
+    }
+
+    private fun requireRelativePath(path: String, prefix: String): String {
+        require(path.startsWith(prefix) && !path.contains("..")) { "Unsafe asset path: $path" }
+        return path
+    }
+
+    private fun requireSha256(hex: String): String {
+        val lower = hex.lowercase()
+        require(SHA_REGEX.matches(lower)) { "Invalid sha256: $hex" }
+        return lower
+    }
+}
