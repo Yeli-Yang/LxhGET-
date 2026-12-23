@@ -117,4 +117,44 @@ class ManifestRepositoryTest {
         )
         assertTrue(repo.fetchManifest() is ManifestFetchResult.InvalidPayload)
     }
+
+    @Test
+    fun cachesManifestWithEtagAndHandles304NotModified() = runTest {
+        val cacheDir = java.nio.file.Files.createTempDirectory("okhttp_manifest_cache").toFile()
+        try {
+            val cachedClient = OkHttpClient.Builder()
+                .cache(okhttp3.Cache(cacheDir, 1024L * 1024L))
+                .build()
+            val cachedRepo = ManifestRepository(
+                client = cachedClient,
+                baseUrl = server.url("/").toString().trimEnd('/'),
+            )
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .addHeader("Content-Type", "application/json; charset=utf-8")
+                    .addHeader("ETag", "\"v1-dongzhi\"")
+                    .addHeader("Cache-Control", "no-cache")
+                    .setBody(validJson),
+            )
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(304)
+                    .addHeader("ETag", "\"v1-dongzhi\""),
+            )
+
+            val first = cachedRepo.fetchManifest()
+            assertTrue(first is ManifestFetchResult.Success)
+            val second = cachedRepo.fetchManifest()
+            assertTrue("Expected 304 cache hit to return Success, got $second", second is ManifestFetchResult.Success)
+            assertEquals("2026-12-22-dongzhi", (second as ManifestFetchResult.Success).manifest.latestIssueId)
+
+            val req1 = server.takeRequest()
+            val req2 = server.takeRequest()
+            assertEquals(null, req1.getHeader("If-None-Match"))
+            assertEquals("\"v1-dongzhi\"", req2.getHeader("If-None-Match"))
+        } finally {
+            cacheDir.deleteRecursively()
+        }
+    }
 }

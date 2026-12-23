@@ -28,6 +28,7 @@ data class SyncStateSnapshot(
     val autoUpdate: Boolean,
     val lastAutoHandled: IssueRef?,
     val applied: AppliedWallpaper?,
+    val pendingSaveOnlyAnchor: Boolean = false,
 )
 
 data class ManualApplyUpdate(
@@ -37,6 +38,7 @@ data class ManualApplyUpdate(
 
 sealed class SyncAction {
     data class Apply(val targetIssue: IssueRef, val reason: String) : SyncAction()
+    data class AnchorOnly(val latestIssue: IssueRef) : SyncAction()
     data class Skip(val reason: String) : SyncAction()
 }
 
@@ -60,6 +62,10 @@ object SyncDecision {
         }
         if (manifestLatest == null) {
             return SyncAction.Skip("no_published_issue")
+        }
+
+        if (state.pendingSaveOnlyAnchor) {
+            return SyncAction.AnchorOnly(manifestLatest)
         }
 
         val lastHandled = state.lastAutoHandled

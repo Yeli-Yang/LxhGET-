@@ -133,10 +133,15 @@ def compute_next_expected(
 
     for entry in candidates:
         term_d = date.fromisoformat(entry["date"])
-        if term_d < anchor:
-            continue
-        if latest_issue_date is not None and term_d <= latest_issue_date:
-            continue
+        if latest_issue_date is not None:
+            # Keep an unpublished solar term eligible while still inside its [term-1d, term+2d] window
+            if term_d <= latest_issue_date:
+                continue
+            if term_d + timedelta(days=2) < anchor:
+                continue
+        else:
+            if term_d < anchor:
+                continue
         return {
             "date": entry["date"],
             "window_start": entry["window_start"],

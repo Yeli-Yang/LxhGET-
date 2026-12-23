@@ -64,7 +64,7 @@ jobs:
           AAPT2=$(find "${ANDROID_HOME}/build-tools" -name aapt2 | sort -V | tail -n 1)
           PERMS=$("$AAPT2" dump permissions "$APK")
           echo "$PERMS"
-          for FORBIDDEN in WRITE_EXTERNAL_STORAGE READ_EXTERNAL_STORAGE REQUEST_INSTALL_PACKAGES com.google.android.c2dm; do
+          for FORBIDDEN in WRITE_EXTERNAL_STORAGE READ_EXTERNAL_STORAGE READ_MEDIA_IMAGES REQUEST_INSTALL_PACKAGES com.google.android.c2dm; do
             if echo "$PERMS" | grep -q "$FORBIDDEN"; then
               echo "ERROR: Forbidden permission detected: $FORBIDDEN" >&2
               exit 1

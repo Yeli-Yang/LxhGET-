@@ -29,7 +29,12 @@ class SettingsBottomSheet : BottomSheetDialogFragment() {
 
     private val notifLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) {
+    ) { granted ->
+        if (!granted && isAdded) {
+            val ctx = requireContext()
+            runCatching { startActivity(KeepAliveHelper.createNotificationSettingsIntent(ctx)) }
+                .onFailure { runCatching { startActivity(KeepAliveHelper.createAppDetailsIntent(ctx)) } }
+        }
         refreshKeepAliveStatus()
     }
 
@@ -93,8 +98,12 @@ class SettingsBottomSheet : BottomSheetDialogFragment() {
         }
 
         binding.btnSettingsNotif.setOnClickListener {
+            val ctx = requireContext()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                runCatching { startActivity(KeepAliveHelper.createNotificationSettingsIntent(ctx)) }
+                    .onFailure { runCatching { startActivity(KeepAliveHelper.createAppDetailsIntent(ctx)) } }
             }
         }
         binding.btnSettingsBattery.setOnClickListener {
@@ -119,7 +128,9 @@ class SettingsBottomSheet : BottomSheetDialogFragment() {
             "版本 v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})$certInfo\n\n${BuildConfig.COPYRIGHT_NOTICE}"
 
         binding.btnSettingsSite.setOnClickListener {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(BuildConfig.SITE_URL)))
+            runCatching {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(BuildConfig.SITE_URL)))
+            }
         }
 
         refreshKeepAliveStatus()
@@ -128,6 +139,7 @@ class SettingsBottomSheet : BottomSheetDialogFragment() {
     override fun onResume() {
         super.onResume()
         refreshKeepAliveStatus()
+        (activity as? Listener)?.onSettingsChanged()
     }
 
     private fun refreshKeepAliveStatus() {

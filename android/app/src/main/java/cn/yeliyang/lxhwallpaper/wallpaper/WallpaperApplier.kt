@@ -6,9 +6,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
 import android.graphics.Rect
+import android.hardware.display.DisplayManager
 import android.os.Build
-import android.util.DisplayMetrics
-import android.view.WindowManager
+import android.view.Display
 import cn.yeliyang.lxhwallpaper.domain.CropCalculator
 import cn.yeliyang.lxhwallpaper.domain.SubjectBox
 import cn.yeliyang.lxhwallpaper.domain.WallpaperTarget
@@ -24,24 +24,28 @@ sealed class WallpaperApplyResult {
 class WallpaperApplier(private val context: Context) {
 
     /**
-     * Reads actual display pixel dimensions without portrait normalization
-     * so landscape tablets and unfolded foldables get accurate aspect crops.
+     * Reads actual display pixel dimensions safely from an Application context via DisplayManager
+     * without portrait normalization so tablets and unfolded foldables get accurate aspect crops.
      */
     fun getDeviceDisplaySize(): Pair<Int, Int> {
-        val wm = context.getSystemService(WindowManager::class.java)
-        if (wm != null) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val bounds = wm.currentWindowMetrics.bounds
-                if (bounds.width() > 0 && bounds.height() > 0) {
-                    return bounds.width() to bounds.height()
+        val dm = context.getSystemService(DisplayManager::class.java)
+        val display = dm?.getDisplay(Display.DEFAULT_DISPLAY)
+        if (display != null) {
+            val mode = display.mode
+            if (mode.physicalWidth > 0 && mode.physicalHeight > 0) {
+                val res = context.createDisplayContext(display).resources.displayMetrics
+                // Respect current screen orientation when display is rotated (e.g. landscape tablet)
+                val isLandscape = res.widthPixels > res.heightPixels
+                val physLandscape = mode.physicalWidth > mode.physicalHeight
+                return if (isLandscape == physLandscape) {
+                    mode.physicalWidth to mode.physicalHeight
+                } else {
+                    mode.physicalHeight to mode.physicalWidth
                 }
-            } else {
-                val metrics = DisplayMetrics()
-                @Suppress("DEPRECATION")
-                wm.defaultDisplay?.getRealMetrics(metrics)
-                if (metrics.widthPixels > 0 && metrics.heightPixels > 0) {
-                    return metrics.widthPixels to metrics.heightPixels
-                }
+            }
+            val dmMetrics = context.createDisplayContext(display).resources.displayMetrics
+            if (dmMetrics.widthPixels > 0 && dmMetrics.heightPixels > 0) {
+                return dmMetrics.widthPixels to dmMetrics.heightPixels
             }
         }
         val res = context.resources.displayMetrics
@@ -57,11 +61,11 @@ class WallpaperApplier(private val context: Context) {
             return@withContext WallpaperApplyResult.Failed("本地图片文件不存在")
         }
 
-        val (dstW, dstH) = getDeviceDisplaySize()
         var croppedBitmap: Bitmap? = null
         var scaledBitmap: Bitmap? = null
 
         try {
+            val (dstW, dstH) = getDeviceDisplaySize()
             val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(verifiedImageFile.absolutePath, boundsOpts)
             val srcW = boundsOpts.outWidth

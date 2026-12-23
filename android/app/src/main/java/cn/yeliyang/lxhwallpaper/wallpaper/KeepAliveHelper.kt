@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 
 data class OemKeepAliveProfile(
@@ -77,11 +78,46 @@ object KeepAliveHelper {
     }
 
     fun isNotificationsGranted(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return NotificationManagerCompat.from(context).areNotificationsEnabled()
+        }
         return ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.POST_NOTIFICATIONS,
-        ) == PackageManager.PERMISSION_GRANTED
+        ) == PackageManager.PERMISSION_GRANTED &&
+            NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
+
+    fun createNotificationSettingsIntent(context: Context): Intent {
+        return Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        }
+    }
+
+    fun autostartComponentsFor(manufacturer: String?, brand: String?): List<Pair<String, String>> {
+        val m = "${manufacturer.orEmpty()} ${brand.orEmpty()}".lowercase()
+        val xiaomi = listOf(
+            "com.miui.securitycenter" to "com.miui.permcenter.autostart.AutoStartManagementActivity",
+        )
+        val huawei = listOf(
+            "com.huawei.systemmanager" to "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
+            "com.huawei.systemmanager" to "com.huawei.systemmanager.optimize.process.ProtectActivity",
+        )
+        val oppo = listOf(
+            "com.oplus.safecenter" to "com.oplus.safecenter.permission.startup.StartupAppListActivity",
+            "com.coloros.safecenter" to "com.coloros.safecenter.permission.startup.StartupAppListActivity",
+        )
+        val vivo = listOf(
+            "com.vivo.permissionmanager" to "com.vivo.permissionmanager.activity.BgStartUpManagerActivity",
+            "com.iqoo.secure" to "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity",
+        )
+        return when {
+            listOf("xiaomi", "redmi", "poco").any { it in m } -> xiaomi + huawei + oppo + vivo
+            listOf("huawei", "honor").any { it in m } -> huawei + xiaomi + oppo + vivo
+            listOf("oppo", "oneplus", "realme").any { it in m } -> oppo + xiaomi + huawei + vivo
+            listOf("vivo", "iqoo").any { it in m } -> vivo + xiaomi + huawei + oppo
+            else -> xiaomi + huawei + oppo + vivo
+        }
     }
 
     fun isBatteryOptimizationIgnored(context: Context): Boolean {
@@ -102,31 +138,22 @@ object KeepAliveHelper {
     }
 
     /**
-     * Tries known OEM autostart management screens first, gracefully falling back
-     * to standard App Details settings so it never crashes on any ROM.
+     * Attempts vendor-prioritized OEM autostart intents directly (exempt from Android 11+
+     * package visibility blocks on resolveActivity) and safely falls back to App Details.
      */
     fun launchOemAutostartSettings(context: Context) {
-        val candidates = listOf(
-            ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
-            ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
-            ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.optimize.process.ProtectActivity"),
-            ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"),
-            ComponentName("com.oplus.safecenter", "com.oplus.safecenter.permission.startup.StartupAppListActivity"),
-            ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"),
-            ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"),
-        )
-
-        for (comp in candidates) {
+        val candidates = autostartComponentsFor(Build.MANUFACTURER, Build.BRAND)
+        for ((pkg, cls) in candidates) {
             val intent = Intent().apply {
-                component = comp
+                component = ComponentName(pkg, cls)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            if (intent.resolveActivity(context.packageManager) != null) {
-                val launched = runCatching { context.startActivity(intent) }.isSuccess
-                if (launched) return
+            if (runCatching { context.startActivity(intent) }.isSuccess) {
+                return
             }
         }
-
-        context.startActivity(createAppDetailsIntent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        runCatching {
+            context.startActivity(createAppDetailsIntent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
     }
 }

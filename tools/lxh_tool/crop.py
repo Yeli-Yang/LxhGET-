@@ -108,8 +108,8 @@ def compute_crop(
     cx = (box.x + box.w / 2.0) * float(src_w)
     cy = (box.y + box.h / 2.0) * float(src_h)
 
-    left_f = _clamp_float(cx - cw / 2.0, 0.0, float(src_w) - cw)
-    top_f = _clamp_float(cy - ch / 2.0, 0.0, float(src_h) - ch)
+    left_f = _clamp_float(cx - cw / 2.0, 0.0, max(0.0, float(src_w) - cw))
+    top_f = _clamp_float(cy - ch / 2.0, 0.0, max(0.0, float(src_h) - ch))
 
     x = _clamp_int(_round_half_up(left_f), 0, src_w - 1)
     y = _clamp_int(_round_half_up(top_f), 0, src_h - 1)

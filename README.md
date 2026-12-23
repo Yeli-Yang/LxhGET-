@@ -49,7 +49,7 @@ LxhGET-/
 | `SET_WALLPAPER` | 设置锁屏/桌面壁纸 |
 | `POST_NOTIFICATIONS`（Android 13+ 可选） | 系统限制后台改锁屏时发送温和提醒，拒绝不影响核心功能 |
 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | 首次引导中由用户主动点击加入电池白名单，防止系统杀后台漏更 |
-| `RECEIVE_BOOT_COMPLETED` | 由 WorkManager 自动管理，重启手机后恢复定时调度 |
+| `RECEIVE_BOOT_COMPLETED` / `WAKE_LOCK` / `FOREGROUND_SERVICE` | 由 AndroidX WorkManager 自动合并，用于重启后恢复定时调度与可靠执行后台短任务 |
 
 ---
 

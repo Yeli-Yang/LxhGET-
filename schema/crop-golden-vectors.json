@@ -92,6 +92,15 @@
       "dst_h": 2400,
       "box": { "x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0 },
       "expected": { "x": 0, "y": 0, "w": 1080, "h": 2400, "clipped": false }
+    },
+    {
+      "name": "exact_ratio_ieee754_1170x2220",
+      "src_w": 1170,
+      "src_h": 2220,
+      "dst_w": 1170,
+      "dst_h": 2220,
+      "box": { "x": 0.20, "y": 0.25, "w": 0.50, "h": 0.50 },
+      "expected": { "x": 0, "y": 0, "w": 1170, "h": 2220, "clipped": false }
     }
   ]
 }

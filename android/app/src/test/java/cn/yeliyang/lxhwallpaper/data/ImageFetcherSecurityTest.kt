@@ -105,4 +105,26 @@ class ImageFetcherSecurityTest {
         assertTrue("Expected SizeLimitExceeded, got $res", res is ImageFetchResult.SizeLimitExceeded)
         assertEquals(0, fetcher.cacheDir.listFiles()?.count { it.name.endsWith(".tmp") } ?: 0)
     }
+
+    @Test
+    fun rejectsTruncatedStreamMidBodyAndCleansUpTempFile() = runTest {
+        val fullPayload = ByteArray(1024) { 9 }
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "image/jpeg")
+                .setBody(Buffer().write(fullPayload))
+                .setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY),
+        )
+
+        val res = fetcher.downloadVerified(
+            "/assets/issues/2026-12-22-dongzhi/display.12345678.jpg",
+            sha256Hex(fullPayload),
+        )
+        assertTrue(
+            "Expected NetworkError or ShaMismatch on truncated body, got $res",
+            res is ImageFetchResult.NetworkError || res is ImageFetchResult.ShaMismatch,
+        )
+        assertEquals(0, fetcher.cacheDir.listFiles()?.count { it.name.endsWith(".tmp") } ?: 0)
+    }
 }

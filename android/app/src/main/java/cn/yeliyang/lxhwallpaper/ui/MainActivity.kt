@@ -7,6 +7,8 @@ import android.view.View
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import cn.yeliyang.lxhwallpaper.BuildConfig
@@ -42,6 +44,7 @@ class MainActivity :
 
     private var currentManifest: Manifest? = null
     private var pendingSafSourceFile: File? = null
+    private var isApplyingWallpaper: Boolean = false
 
     private val safCreateLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("image/*"),
@@ -59,6 +62,13 @@ class MainActivity :
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        ViewCompat.setOnApplyWindowInsetsListener(binding.rootContainer) { view, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+            )
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
         app = application as LxhApp
 
         adapter = GalleryAdapter { issue ->
@@ -149,10 +159,12 @@ class MainActivity :
             } else {
                 SyncDecision.onOnboardingSaveOnly(latest?.asRef())
             }
+            val pendingSaveOnly = !applyImmediately && anchor == null
             app.prefs.completeOnboarding(
                 target = target,
                 autoUpdate = autoUpdate,
                 anchorLatest = anchor,
+                pendingSaveOnlyAnchor = pendingSaveOnly,
             )
             updateSettingsBadge()
             rearmScheduleFromCurrentManifest()
@@ -161,7 +173,7 @@ class MainActivity :
                 if (latest != null) {
                     applyIssueAsAuto(latest, target)
                 } else {
-                    refreshManifest(allowForegroundAutoCatchUp = true)
+                    refreshManifest(allowForegroundAutoCatchUp = true, forceApplyLatest = true)
                 }
             } else {
                 toast("设置已保存，将在下一期节气上线时自动生效")
@@ -199,7 +211,10 @@ class MainActivity :
         }
     }
 
-    private fun refreshManifest(allowForegroundAutoCatchUp: Boolean) {
+    private fun refreshManifest(
+        allowForegroundAutoCatchUp: Boolean,
+        forceApplyLatest: Boolean = false,
+    ) {
         binding.swipeRefresh.isRefreshing = true
         lifecycleScope.launch {
             val res = app.manifestRepository.fetchManifest()
@@ -215,12 +230,25 @@ class MainActivity :
                     if (allowForegroundAutoCatchUp) {
                         val settings = app.prefs.current()
                         val latest = res.manifest.latestIssue()
-                        val decision = SyncDecision.decideBackgroundSync(
-                            state = settings.toSyncSnapshot(),
-                            manifestLatest = latest?.asRef(),
-                        )
-                        if (decision is SyncAction.Apply && latest != null && settings.target != null) {
+                        if (forceApplyLatest && latest != null && settings.target != null) {
                             applyIssueAsAuto(latest, settings.target)
+                        } else {
+                            when (
+                                val decision = SyncDecision.decideBackgroundSync(
+                                    state = settings.toSyncSnapshot(),
+                                    manifestLatest = latest?.asRef(),
+                                )
+                            ) {
+                                is SyncAction.AnchorOnly -> {
+                                    app.prefs.anchorSaveOnly(decision.latestIssue)
+                                }
+                                is SyncAction.Apply -> {
+                                    if (latest != null && settings.target != null) {
+                                        applyIssueAsAuto(latest, settings.target)
+                                    }
+                                }
+                                is SyncAction.Skip -> Unit
+                            }
                         }
                     }
                 }
@@ -288,53 +316,66 @@ class MainActivity :
     }
 
     private fun applyIssueManually(issue: IssueItem) {
+        if (isApplyingWallpaper) return
+        isApplyingWallpaper = true
         lifecycleScope.launch {
-            val settings = app.prefs.current()
-            val target = settings.target ?: WallpaperTarget.BOTH
-            val variant = if (settings.useOriginal) issue.orig else issue.display
-            toast("正在准备「${issue.title}」壁纸…")
+            try {
+                val settings = app.prefs.current()
+                val target = settings.target ?: WallpaperTarget.BOTH
+                val variant = if (settings.useOriginal) issue.orig else issue.display
+                toast("正在准备「${issue.title}」壁纸…")
 
-            when (val dl = app.imageFetcher.downloadVerified(variant.url, variant.sha256)) {
-                is ImageFetchResult.Success -> {
-                    when (val applied = app.wallpaperApplier.apply(dl.file, issue.subjectBox, target)) {
-                        WallpaperApplyResult.Success -> {
-                            val update = SyncDecision.onManualApply(
-                                selected = issue.asRef(),
-                                currentManifestLatest = currentManifest?.latestIssue()?.asRef(),
-                            )
-                            app.prefs.recordManualApply(update.applied, update.lastAutoHandled)
-                            toast("已将「${issue.title}」设为壁纸")
-                        }
-                        is WallpaperApplyResult.Failed -> {
-                            toast("设置壁纸失败：${applied.reason}")
+                when (val dl = app.imageFetcher.downloadVerified(variant.url, variant.sha256)) {
+                    is ImageFetchResult.Success -> {
+                        when (val applied = app.wallpaperApplier.apply(dl.file, issue.subjectBox, target)) {
+                            WallpaperApplyResult.Success -> {
+                                val update = SyncDecision.onManualApply(
+                                    selected = issue.asRef(),
+                                    currentManifestLatest = currentManifest?.latestIssue()?.asRef(),
+                                )
+                                app.prefs.recordManualApply(update.applied, update.lastAutoHandled)
+                                toast("已将「${issue.title}」设为壁纸")
+                            }
+                            is WallpaperApplyResult.Failed -> {
+                                toast("设置壁纸失败：${applied.reason}")
+                            }
                         }
                     }
+                    else -> toast("图片下载或校验失败，已保留当前壁纸")
                 }
-                else -> toast("图片下载或校验失败，已保留当前壁纸")
+            } finally {
+                isApplyingWallpaper = false
             }
         }
     }
 
     private fun applyIssueAsAuto(issue: IssueItem, target: WallpaperTarget) {
+        if (isApplyingWallpaper) return
+        isApplyingWallpaper = true
         lifecycleScope.launch {
-            val settings = app.prefs.current()
-            val variant = if (settings.useOriginal) issue.orig else issue.display
-            when (val dl = app.imageFetcher.downloadVerified(variant.url, variant.sha256)) {
-                is ImageFetchResult.Success -> {
-                    when (val applied = app.wallpaperApplier.apply(dl.file, issue.subjectBox, target)) {
-                        WallpaperApplyResult.Success -> {
-                            app.prefs.recordAutoApply(issue.asRef())
-                            toast("已自动换上最新节气「${issue.title}」")
-                        }
-                        is WallpaperApplyResult.Failed -> {
-                            app.prefs.setSyncStatus(LastSyncStatus.APPLY_FAILED, applied.reason)
-                            toast("自动设置壁纸受限：${applied.reason}")
+            try {
+                val settings = app.prefs.current()
+                val variant = if (settings.useOriginal) issue.orig else issue.display
+                when (val dl = app.imageFetcher.downloadVerified(variant.url, variant.sha256)) {
+                    is ImageFetchResult.Success -> {
+                        when (val applied = app.wallpaperApplier.apply(dl.file, issue.subjectBox, target)) {
+                            WallpaperApplyResult.Success -> {
+                                app.prefs.recordAutoApply(issue.asRef())
+                                toast("已自动换上最新节气「${issue.title}」")
+                            }
+                            is WallpaperApplyResult.Failed -> {
+                                app.prefs.setSyncStatus(LastSyncStatus.APPLY_FAILED, applied.reason)
+                                toast("自动设置壁纸受限：${applied.reason}")
+                            }
                         }
                     }
+                    else -> {
+                        app.prefs.setSyncStatus(LastSyncStatus.APPLY_FAILED, "壁纸下载校验未通过")
+                        toast("壁纸下载校验未通过，已保留当前壁纸")
+                    }
                 }
-                else -> {
-                    app.prefs.setSyncStatus(LastSyncStatus.APPLY_FAILED, "壁纸下载校验未通过")
-                }
+            } finally {
+                isApplyingWallpaper = false
             }
         }
     }
@@ -370,7 +411,11 @@ class MainActivity :
             app.syncTrigger.cancelAll()
             return
         }
-        val manifest = currentManifest ?: return
+        val manifest = currentManifest
+        if (manifest == null) {
+            app.syncTrigger.scheduleNext(15L, settings.wifiOnly)
+            return
+        }
         val jitter = app.prefs.ensureJitterSeed()
         val delayMin = PollScheduler.computeNextDelayMinutes(
             now = Instant.now(),
@@ -384,7 +429,11 @@ class MainActivity :
 
     private fun openExternalUrl(url: String) {
         if (!url.startsWith("https://")) return
-        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }.onFailure {
+            toast("未找到可用的浏览器应用")
+        }
     }
 
     private fun toast(msg: String) {

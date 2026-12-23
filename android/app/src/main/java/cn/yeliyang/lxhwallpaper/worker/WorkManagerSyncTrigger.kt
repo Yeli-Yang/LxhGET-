@@ -12,6 +12,17 @@ import java.util.concurrent.TimeUnit
 class WorkManagerSyncTrigger(private val context: Context) : SyncTrigger {
 
     override fun scheduleNext(delayMinutes: Long, wifiOnly: Boolean) {
+        enqueueScheduled(delayMinutes, wifiOnly, ExistingWorkPolicy.REPLACE)
+    }
+
+    /**
+     * Safe self-rearm called from inside SyncWorker so it never cancels its own executing job.
+     */
+    fun scheduleNextFromWorker(delayMinutes: Long, wifiOnly: Boolean) {
+        enqueueScheduled(delayMinutes, wifiOnly, ExistingWorkPolicy.APPEND_OR_REPLACE)
+    }
+
+    private fun enqueueScheduled(delayMinutes: Long, wifiOnly: Boolean, policy: ExistingWorkPolicy) {
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
             .build()
@@ -23,7 +34,7 @@ class WorkManagerSyncTrigger(private val context: Context) : SyncTrigger {
 
         WorkManager.getInstance(context).enqueueUniqueWork(
             UNIQUE_SCHEDULED_WORK,
-            ExistingWorkPolicy.REPLACE,
+            policy,
             req,
         )
     }

@@ -1,6 +1,6 @@
 # LxhGET- 实施计划 v2
 
-> **Spec:** [design_spec.md](file:///C:/Users/Jasper/.gemini/antigravity/brain/41afaf02-5c7f-4c8c-9e3c-f6488d43e9ed/design_spec.md)（v2，获批后归档到 `docs/superpowers/specs/`）
+> **Spec:** [2026-12-24-lxh-wallpaper-design.md](../specs/2026-12-24-lxh-wallpaper-design.md)（v2.1）
 > 每个 Task 先写测试（TDD）→ 实现 → 跑通测试 → 单独提交一次 commit。
 
 **Goal:** 从零搭建网站、Android 客户端和 Hermes CLI，三端共用同一套协议，仓库零版权素材、零密钥，Fork 后只改一个配置文件即可复用。

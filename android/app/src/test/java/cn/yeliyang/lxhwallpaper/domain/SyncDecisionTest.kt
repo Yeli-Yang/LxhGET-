@@ -96,4 +96,20 @@ class SyncDecisionTest {
             SyncDecision.decideBackgroundSync(state, IssueRef("2027-01-05-xiaohan", 1)),
         )
     }
+
+    @Test
+    fun onboardingSaveOnlyWhileOfflineAnchorsFirstManifestWithoutOverwriting() {
+        val state = SyncStateSnapshot(
+            onboardingDone = true,
+            target = WallpaperTarget.BOTH,
+            autoUpdate = true,
+            lastAutoHandled = null,
+            applied = null,
+            pendingSaveOnlyAnchor = true,
+        )
+        assertEquals(
+            SyncAction.AnchorOnly(IssueRef("2026-12-22-dongzhi", 1)),
+            SyncDecision.decideBackgroundSync(state, IssueRef("2026-12-22-dongzhi", 1)),
+        )
+    }
 }

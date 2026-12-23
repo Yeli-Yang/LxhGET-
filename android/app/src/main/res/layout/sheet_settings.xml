@@ -48,6 +48,7 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:text="@string/target_both"
+                android:textColor="@color/ink"
                 android:textSize="13sp" />
 
             <RadioButton
@@ -56,6 +57,7 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:text="@string/target_lock"
+                android:textColor="@color/ink"
                 android:textSize="13sp" />
 
             <RadioButton
@@ -64,6 +66,7 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:text="@string/target_home"
+                android:textColor="@color/ink"
                 android:textSize="13sp" />
         </RadioGroup>
 

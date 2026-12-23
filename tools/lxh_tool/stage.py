@@ -14,7 +14,7 @@ import jsonschema
 from PIL import Image
 
 from lxh_tool.register import sha256_file
-from lxh_tool.schedule import compute_next_expected
+from lxh_tool.schedule import CST, compute_next_expected
 
 DISPLAY_MAX_EDGE = 2560
 THUMB_MAX_EDGE = 640
@@ -122,7 +122,7 @@ def stage_site(
     # Sort descending by (date, id)
     active_meta.sort(key=lambda pair: (pair[0]["date"], pair[0]["id"]), reverse=True)
 
-    anchor_today = today or datetime.now(timezone.utc).date()
+    anchor_today = today or datetime.now(CST).date()
     cutoff = _subtract_months(anchor_today, int(config["retention_months"]))
     max_issues = int(config["max_issues"])
 

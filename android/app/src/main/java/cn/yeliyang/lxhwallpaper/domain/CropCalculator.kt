@@ -53,8 +53,10 @@ object CropCalculator {
         val cx = (box.x + box.w / 2.0) * srcW.toDouble()
         val cy = (box.y + box.h / 2.0) * srcH.toDouble()
 
-        val leftF = (cx - cw / 2.0).coerceIn(0.0, srcW.toDouble() - cw)
-        val topF = (cy - ch / 2.0).coerceIn(0.0, srcH.toDouble() - ch)
+        val maxLeft = (srcW.toDouble() - cw).coerceAtLeast(0.0)
+        val maxTop = (srcH.toDouble() - ch).coerceAtLeast(0.0)
+        val leftF = (cx - cw / 2.0).coerceIn(0.0, maxLeft)
+        val topF = (cy - ch / 2.0).coerceIn(0.0, maxTop)
 
         val x = roundHalfUp(leftF).coerceIn(0, srcW - 1)
         val y = roundHalfUp(topF).coerceIn(0, srcH - 1)

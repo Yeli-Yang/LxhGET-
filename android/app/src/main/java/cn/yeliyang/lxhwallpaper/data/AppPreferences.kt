@@ -45,6 +45,7 @@ data class UserSettings(
     val lastSyncStatus: LastSyncStatus = LastSyncStatus.IDLE,
     val lastSyncMessage: String? = null,
     val dismissedUpdateVersionCode: Int = 0,
+    val pendingSaveOnlyAnchor: Boolean = false,
 ) {
     fun toSyncSnapshot(): SyncStateSnapshot = SyncStateSnapshot(
         onboardingDone = onboardingDone,
@@ -52,6 +53,7 @@ data class UserSettings(
         autoUpdate = autoUpdate,
         lastAutoHandled = lastAutoHandled,
         applied = applied,
+        pendingSaveOnlyAnchor = pendingSaveOnlyAnchor,
     )
 }
 
@@ -75,6 +77,7 @@ class AppPreferences(private val context: Context) {
         val LAST_SYNC_STATUS = stringPreferencesKey("last_sync_status")
         val LAST_SYNC_MESSAGE = stringPreferencesKey("last_sync_message")
         val DISMISSED_UPDATE_CODE = intPreferencesKey("dismissed_update_code")
+        val PENDING_SAVE_ONLY_ANCHOR = booleanPreferencesKey("pending_save_only_anchor")
     }
 
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { p ->
@@ -111,6 +114,7 @@ class AppPreferences(private val context: Context) {
             lastSyncStatus = status,
             lastSyncMessage = p[Keys.LAST_SYNC_MESSAGE],
             dismissedUpdateVersionCode = p[Keys.DISMISSED_UPDATE_CODE] ?: 0,
+            pendingSaveOnlyAnchor = p[Keys.PENDING_SAVE_ONLY_ANCHOR] ?: false,
         )
     }
 
@@ -134,6 +138,7 @@ class AppPreferences(private val context: Context) {
         target: WallpaperTarget,
         autoUpdate: Boolean,
         anchorLatest: IssueRef?,
+        pendingSaveOnlyAnchor: Boolean = false,
     ) {
         context.dataStore.edit { p ->
             p[Keys.ONBOARDING_DONE] = true
@@ -145,7 +150,18 @@ class AppPreferences(private val context: Context) {
             if (anchorLatest != null) {
                 p[Keys.LAST_AUTO_ID] = anchorLatest.id
                 p[Keys.LAST_AUTO_REV] = anchorLatest.rev
+                p[Keys.PENDING_SAVE_ONLY_ANCHOR] = false
+            } else {
+                p[Keys.PENDING_SAVE_ONLY_ANCHOR] = pendingSaveOnlyAnchor
             }
+        }
+    }
+
+    suspend fun anchorSaveOnly(latest: IssueRef) {
+        context.dataStore.edit { p ->
+            p[Keys.LAST_AUTO_ID] = latest.id
+            p[Keys.LAST_AUTO_REV] = latest.rev
+            p[Keys.PENDING_SAVE_ONLY_ANCHOR] = false
         }
     }
 
@@ -176,6 +192,7 @@ class AppPreferences(private val context: Context) {
             p[Keys.APPLIED_BY] = applied.by.name
             p[Keys.LAST_AUTO_ID] = anchorLatest.id
             p[Keys.LAST_AUTO_REV] = anchorLatest.rev
+            p[Keys.PENDING_SAVE_ONLY_ANCHOR] = false
             p[Keys.LAST_SYNC_STATUS] = LastSyncStatus.OK.name
             p.remove(Keys.LAST_SYNC_MESSAGE)
         }
@@ -188,6 +205,7 @@ class AppPreferences(private val context: Context) {
             p[Keys.APPLIED_BY] = AppliedBy.AUTO.name
             p[Keys.LAST_AUTO_ID] = issue.id
             p[Keys.LAST_AUTO_REV] = issue.rev
+            p[Keys.PENDING_SAVE_ONLY_ANCHOR] = false
             p[Keys.LAST_BG_SYNC_OK_AT] = nowMs
             p[Keys.LAST_SYNC_STATUS] = LastSyncStatus.OK.name
             p.remove(Keys.LAST_SYNC_MESSAGE)

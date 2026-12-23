@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import hashlib
 import json
 from pathlib import Path
@@ -47,6 +47,10 @@ def register_issue(
         raise ValueError(f"Invalid issue id {issue_id!r}; expected ^[a-z0-9][a-z0-9-]{{2,63}}$")
     if not DATE_RE.match(date_str):
         raise ValueError(f"Invalid date {date_str!r}; expected YYYY-MM-DD")
+    try:
+        date.fromisoformat(date_str)
+    except ValueError as exc:
+        raise ValueError(f"Non-existent calendar date {date_str!r}") from exc
     if not title.strip():
         raise ValueError("title must not be empty")
     if not source_credit.strip():
@@ -96,13 +100,17 @@ def register_issue(
         rev = int(prev.get("rev", 1)) + 1
 
     issue_dir.mkdir(parents=True, exist_ok=True)
-    # Remove any previous orig.* file when revising with different extension
-    for old_orig in issue_dir.glob("orig.*"):
-        old_orig.unlink()
-
     orig_filename = f"orig{ext}"
     dest_orig = issue_dir / orig_filename
-    shutil.copy2(input_path, dest_orig)
+    same_file = dest_orig.exists() and input_path.resolve() == dest_orig.resolve()
+
+    # Remove only OTHER orig.* files (e.g., different extension) so revising in place never deletes input
+    for old_orig in issue_dir.glob("orig.*"):
+        if old_orig.resolve() != input_path.resolve():
+            old_orig.unlink()
+
+    if not same_file:
+        shutil.copy2(input_path, dest_orig)
 
     tags: dict[str, str] = {}
     if term_key:

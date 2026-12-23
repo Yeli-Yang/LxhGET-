@@ -86,6 +86,38 @@ def test_register_duplicate_sha_and_revise_flow(tmp_path):
     assert code_rev == 0
     assert out_rev["data"]["rev"] == 2
 
+    # Revise IN PLACE using the archived orig.png as --input (must NOT delete source before copying!)
+    archived_orig = private_dir / "issues" / "2026-12-22-dongzhi" / "orig.png"
+    assert archived_orig.exists()
+    code_inplace, out_inplace = run_cli([
+        "register",
+        "--input", str(archived_orig),
+        "--issue", "2026-12-22-dongzhi",
+        "--date", "2026-12-22",
+        "--title", "冬至（微调框）",
+        "--term-key", "dongzhi",
+        "--box", "0.28,0.32,0.4,0.4",
+        "--source-credit", "官方",
+        "--private-dir", str(private_dir),
+        "--revise",
+    ])
+    assert code_inplace == 0, out_inplace
+    assert out_inplace["data"]["rev"] == 3
+    assert archived_orig.exists()
+
+    # Impossible calendar date rejected with exit 2
+    code_bad_date, _ = run_cli([
+        "register",
+        "--input", str(img2),
+        "--issue", "2026-02-30-bad",
+        "--date", "2026-02-30",
+        "--title", "非法日期",
+        "--box", "0.3,0.3,0.4,0.4",
+        "--source-credit", "官方",
+        "--private-dir", str(private_dir),
+    ])
+    assert code_bad_date == 2
+
 
 def test_stage_variants_retention_remove_apk_and_verify(tmp_path):
     private_dir = tmp_path / "private"

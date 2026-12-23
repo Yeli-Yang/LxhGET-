@@ -53,3 +53,25 @@ def test_solar_term_lookup():
     assert term is not None
     assert term["name_zh"] == "冬至"
     assert get_solar_term_by_key("nonexistent") is None
+
+
+def test_next_expected_keeps_delayed_term_while_inside_window():
+    # On 2026-12-23 (term_date + 1, still inside Dongzhi's [Dec 21 08:00 CST, Dec 24 23:00 CST] window),
+    # if latest published issue is still Daxue (2026-12-07), keep Dongzhi active instead of jumping to Jan 5!
+    nxt = compute_next_expected(
+        "solar_terms",
+        from_date=date(2026, 12, 23),
+        latest_issue_date=date(2026, 12, 7),
+    )
+    assert nxt is not None
+    assert nxt["date"] == "2026-12-22"
+    assert nxt["label"] == "冬至"
+
+    # Once past window end (2026-12-25), advance cleanly to 2027-01-05 Xiaohan
+    after_win = compute_next_expected(
+        "solar_terms",
+        from_date=date(2026, 12, 25),
+        latest_issue_date=date(2026, 12, 7),
+    )
+    assert after_win is not None
+    assert after_win["date"] == "2027-01-05"

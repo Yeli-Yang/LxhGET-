@@ -104,8 +104,9 @@ def run_cli(argv: list[str]) -> tuple[int, dict[str, Any]]:
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
-        code = EXIT_ARG_ERROR if exc.code != 0 else EXIT_OK
-        return code, _make_payload("cli", code, errors=["Invalid command-line arguments"])
+        if exc.code == 0:
+            return EXIT_OK, _make_payload("help", EXIT_OK)
+        return EXIT_ARG_ERROR, _make_payload("cli", EXIT_ARG_ERROR, errors=["Invalid command-line arguments"])
 
     cmd = args.command
     try:

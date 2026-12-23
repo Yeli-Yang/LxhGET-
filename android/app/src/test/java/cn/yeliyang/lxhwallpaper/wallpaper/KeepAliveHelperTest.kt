@@ -51,4 +51,15 @@ class KeepAliveHelperTest {
         assertEquals(0, ready.missingCount)
         assertTrue(ready.allReady)
     }
+
+    @Test
+    fun autostartCandidatesPrioritizeDetectedVendor() {
+        val miList = KeepAliveHelper.autostartComponentsFor("Xiaomi", "Redmi")
+        assertTrue(miList.isNotEmpty())
+        assertEquals("com.miui.securitycenter", miList.first().first)
+
+        val hwList = KeepAliveHelper.autostartComponentsFor("HUAWEI", "HONOR")
+        assertTrue(hwList.isNotEmpty())
+        assertEquals("com.huawei.systemmanager", hwList.first().first)
+    }
 }

@@ -38,12 +38,12 @@ class SyncWorker(
         when (fetchRes) {
             is ManifestFetchResult.Blocked -> {
                 app.prefs.setSyncStatus(LastSyncStatus.BLOCKED, fetchRes.reason)
-                app.syncTrigger.scheduleNext(delayMinutes = 120L, wifiOnly = settings.wifiOnly)
+                app.syncTrigger.scheduleNextFromWorker(delayMinutes = 120L, wifiOnly = settings.wifiOnly)
                 return Result.success()
             }
             is ManifestFetchResult.InvalidPayload -> {
                 app.prefs.setSyncStatus(LastSyncStatus.BLOCKED, fetchRes.reason)
-                app.syncTrigger.scheduleNext(delayMinutes = 120L, wifiOnly = settings.wifiOnly)
+                app.syncTrigger.scheduleNextFromWorker(delayMinutes = 120L, wifiOnly = settings.wifiOnly)
                 return Result.success()
             }
             is ManifestFetchResult.NetworkError -> {
@@ -60,30 +60,60 @@ class SyncWorker(
                     manifestLatest = latestIssue?.asRef(),
                 )
 
-                if (decision is SyncAction.Apply && latestIssue != null) {
-                    val variant = if (settings.useOriginal) latestIssue.orig else latestIssue.display
-                    val dlRes = app.imageFetcher.downloadVerified(variant.url, variant.sha256)
-                    if (dlRes is ImageFetchResult.Success) {
-                        val applyRes = app.wallpaperApplier.apply(
-                            verifiedImageFile = dlRes.file,
-                            subjectBox = latestIssue.subjectBox,
-                            target = settings.target,
-                        )
-                        when (applyRes) {
-                            WallpaperApplyResult.Success -> {
-                                app.prefs.recordAutoApply(latestIssue.asRef())
-                            }
-                            is WallpaperApplyResult.Failed -> {
-                                app.prefs.setSyncStatus(LastSyncStatus.APPLY_FAILED, applyRes.reason)
-                                postManualFallbackNotification(latestIssue.title)
+                when (decision) {
+                    is SyncAction.AnchorOnly -> {
+                        app.prefs.anchorSaveOnly(decision.latestIssue)
+                    }
+                    is SyncAction.Apply -> {
+                        if (latestIssue != null) {
+                            val variant = if (settings.useOriginal) latestIssue.orig else latestIssue.display
+                            when (val dlRes = app.imageFetcher.downloadVerified(variant.url, variant.sha256)) {
+                                is ImageFetchResult.Success -> {
+                                    when (
+                                        val applyRes = app.wallpaperApplier.apply(
+                                            verifiedImageFile = dlRes.file,
+                                            subjectBox = latestIssue.subjectBox,
+                                            target = settings.target,
+                                        )
+                                    ) {
+                                        WallpaperApplyResult.Success -> {
+                                            app.prefs.recordAutoApply(latestIssue.asRef())
+                                        }
+                                        is WallpaperApplyResult.Failed -> {
+                                            app.prefs.setSyncStatus(LastSyncStatus.APPLY_FAILED, applyRes.reason)
+                                            postManualFallbackNotification(latestIssue.title)
+                                        }
+                                    }
+                                }
+                                is ImageFetchResult.NetworkError -> {
+                                    app.prefs.setSyncStatus(LastSyncStatus.OFFLINE, dlRes.reason)
+                                    return Result.retry()
+                                }
+                                is ImageFetchResult.InvalidContentType -> {
+                                    app.prefs.setSyncStatus(LastSyncStatus.BLOCKED, "图片响应非图像类型（疑似防护页），已保留当前壁纸")
+                                    app.syncTrigger.scheduleNextFromWorker(delayMinutes = 120L, wifiOnly = settings.wifiOnly)
+                                    return Result.success()
+                                }
+                                is ImageFetchResult.HttpError -> {
+                                    if (dlRes.code == 403 || dlRes.code == 429 || dlRes.code == 503) {
+                                        app.prefs.setSyncStatus(LastSyncStatus.BLOCKED, "图片下载触发站点限流（HTTP ${dlRes.code}）")
+                                        app.syncTrigger.scheduleNextFromWorker(delayMinutes = 120L, wifiOnly = settings.wifiOnly)
+                                        return Result.success()
+                                    }
+                                    return Result.retry()
+                                }
+                                is ImageFetchResult.ShaMismatch,
+                                is ImageFetchResult.SizeLimitExceeded,
+                                -> {
+                                    app.prefs.setSyncStatus(LastSyncStatus.APPLY_FAILED, "壁纸完整性校验未通过，已保留当前壁纸")
+                                }
                             }
                         }
-                    } else {
-                        app.prefs.setSyncStatus(LastSyncStatus.APPLY_FAILED, "壁纸下载校验未通过，已保留当前壁纸")
                     }
+                    is SyncAction.Skip -> Unit
                 }
 
-                // Always re-arm next check from server-driven manifest policy
+                // Always re-arm next check safely from server-driven manifest policy
                 val jitter = app.prefs.ensureJitterSeed()
                 val updatedLatestDate = latestIssue?.date
                 val delayMin = PollScheduler.computeNextDelayMinutes(
@@ -93,7 +123,7 @@ class SyncWorker(
                     poll = manifest.poll,
                     jitterFraction = jitter,
                 )
-                app.syncTrigger.scheduleNext(delayMin, settings.wifiOnly)
+                app.syncTrigger.scheduleNextFromWorker(delayMin, settings.wifiOnly)
                 return Result.success()
             }
         }

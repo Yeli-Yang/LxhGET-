@@ -37,9 +37,14 @@ object GallerySaver {
             ?: return@withContext false
 
         return@withContext try {
-            resolver.openOutputStream(uri)?.use { out ->
+            val stream = resolver.openOutputStream(uri)
+            if (stream == null) {
+                resolver.delete(uri, null, null)
+                return@withContext false
+            }
+            stream.use { out ->
                 sourceFile.inputStream().use { input -> input.copyTo(out) }
-            } ?: return@withContext false
+            }
 
             values.clear()
             values.put(MediaStore.Images.Media.IS_PENDING, 0)

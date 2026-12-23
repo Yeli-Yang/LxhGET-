@@ -32,7 +32,16 @@ class OnboardingDialogFragment : DialogFragment() {
 
     private val notifLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) {
+    ) { granted ->
+        if (!granted && isAdded) {
+            val ctx = requireContext()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+            ) {
+                runCatching { startActivity(KeepAliveHelper.createNotificationSettingsIntent(ctx)) }
+                    .onFailure { runCatching { startActivity(KeepAliveHelper.createAppDetailsIntent(ctx)) } }
+            }
+        }
         refreshKeepAliveChecklist()
     }
 
@@ -72,6 +81,9 @@ class OnboardingDialogFragment : DialogFragment() {
         binding.btnGrantNotif.setOnClickListener {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                runCatching { startActivity(KeepAliveHelper.createNotificationSettingsIntent(ctx)) }
+                    .onFailure { runCatching { startActivity(KeepAliveHelper.createAppDetailsIntent(ctx)) } }
             }
         }
 
