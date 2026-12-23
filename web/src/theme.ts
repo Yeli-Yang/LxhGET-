@@ -1,4 +1,12 @@
 export type ColorScheme = 'day' | 'night';
+export type SchemeMode = 'auto' | 'day' | 'night';
+
+export interface BeijingSunTimes {
+  sunriseMinutes: number;
+  sunsetMinutes: number;
+  sunriseText: string;
+  sunsetText: string;
+}
 
 export interface PaletteSeed {
   ambientHue: number;
@@ -12,12 +20,118 @@ export const DEFAULT_PALETTE: PaletteSeed = {
   accentSat: 58,
 };
 
+const BEIJING_LAT_DEG = 39.9042;
+const BEIJING_LON_DEG = 116.4074;
+const CST_OFFSET_MIN = 8 * 60;
+const CST_OFFSET_MS = CST_OFFSET_MIN * 60 * 1000;
+const MS_PER_DAY = 86_400_000;
+const DEG_TO_RAD = Math.PI / 180;
+const RAD_TO_DEG = 180 / Math.PI;
+const OFFICIAL_ZENITH_RAD = 90.833 * DEG_TO_RAD;
+const SCHEME_STORAGE_KEY = 'lxh_scheme_mode';
+
 const paletteCache = new Map<string, PaletteSeed>();
 
-/** Automatically selects light palette during daytime (06:00–18:59) and dark palette at night. */
+export function formatMinutesHHMM(totalMinutes: number): string {
+  const rounded = ((Math.round(totalMinutes) % 1440) + 1440) % 1440;
+  const hh = String(Math.floor(rounded / 60)).padStart(2, '0');
+  const mm = String(rounded % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+/**
+ * Computes Beijing (39.9042°N, 116.4074°E, UTC+8) astronomical sunrise & sunset
+ * using NOAA solar position equations (official zenith 90.833°, ~1 min accuracy).
+ */
+export function getBeijingSunTimes(now: Date = new Date()): BeijingSunTimes {
+  const cst = new Date(now.getTime() + CST_OFFSET_MS);
+  const year = cst.getUTCFullYear();
+  const month = cst.getUTCMonth() + 1;
+  const day = cst.getUTCDate();
+
+  // Beijing local noon (12:00 UTC+8 = 04:00 UTC)
+  const noonUtcMs = Date.UTC(year, month - 1, day, 4, 0, 0);
+  const jd = noonUtcMs / MS_PER_DAY + 2440587.5;
+  const jc = (jd - 2451545) / 36525;
+
+  const l0Deg = (((280.46646 + jc * (36000.76983 + jc * 0.0003032)) % 360) + 360) % 360;
+  const mDeg = 357.52911 + jc * (35999.05029 - 0.0001537 * jc);
+  const mRad = mDeg * DEG_TO_RAD;
+  const l0Rad = l0Deg * DEG_TO_RAD;
+  const e = 0.016708634 - jc * (0.000042037 + 0.0000001267 * jc);
+
+  const cDeg =
+    Math.sin(mRad) * (1.914602 - jc * (0.004817 + 0.000014 * jc)) +
+    Math.sin(2 * mRad) * (0.019993 - 0.000101 * jc) +
+    Math.sin(3 * mRad) * 0.000289;
+  const sunTrueLon = l0Deg + cDeg;
+  const omegaRad = (125.04 - 1934.136 * jc) * DEG_TO_RAD;
+  const sunAppLonRad = (sunTrueLon - 0.00569 - 0.00478 * Math.sin(omegaRad)) * DEG_TO_RAD;
+
+  const meanObliqDeg =
+    23 + (26 + (21.448 - jc * (46.815 + jc * (0.00059 - jc * 0.001813))) / 60) / 60;
+  const obliqCorrRad = (meanObliqDeg + 0.00256 * Math.cos(omegaRad)) * DEG_TO_RAD;
+
+  const declRad = Math.asin(Math.sin(obliqCorrRad) * Math.sin(sunAppLonRad));
+
+  const y = Math.tan(obliqCorrRad / 2) ** 2;
+  const eqTimeMin =
+    4 *
+    RAD_TO_DEG *
+    (y * Math.sin(2 * l0Rad) -
+      2 * e * Math.sin(mRad) +
+      4 * e * y * Math.sin(mRad) * Math.cos(2 * l0Rad) -
+      0.5 * y * y * Math.sin(4 * l0Rad) -
+      1.25 * e * e * Math.sin(2 * mRad));
+
+  const latRad = BEIJING_LAT_DEG * DEG_TO_RAD;
+  const cosHa =
+    Math.cos(OFFICIAL_ZENITH_RAD) / (Math.cos(latRad) * Math.cos(declRad)) -
+    Math.tan(latRad) * Math.tan(declRad);
+  const haDeg = Math.acos(Math.max(-1, Math.min(1, cosHa))) * RAD_TO_DEG;
+
+  const solarNoonMin = 720 - 4 * BEIJING_LON_DEG - eqTimeMin + CST_OFFSET_MIN;
+  const sunriseMinutes = solarNoonMin - 4 * haDeg;
+  const sunsetMinutes = solarNoonMin + 4 * haDeg;
+
+  return {
+    sunriseMinutes,
+    sunsetMinutes,
+    sunriseText: formatMinutesHHMM(sunriseMinutes),
+    sunsetText: formatMinutesHHMM(sunsetMinutes),
+  };
+}
+
+/** Automatically selects light palette between Beijing sunrise and sunset, dark palette outside. */
 export function resolveAutoScheme(now: Date = new Date()): ColorScheme {
-  const hour = now.getHours();
-  return hour >= 6 && hour < 19 ? 'day' : 'night';
+  const cst = new Date(now.getTime() + CST_OFFSET_MS);
+  const cstMinutes = cst.getUTCHours() * 60 + cst.getUTCMinutes() + cst.getUTCSeconds() / 60;
+  const { sunriseMinutes, sunsetMinutes } = getBeijingSunTimes(now);
+  return cstMinutes >= sunriseMinutes && cstMinutes < sunsetMinutes ? 'day' : 'night';
+}
+
+export function resolveSchemeForMode(mode: SchemeMode, now: Date = new Date()): ColorScheme {
+  return mode === 'auto' ? resolveAutoScheme(now) : mode;
+}
+
+export function loadSavedSchemeMode(): SchemeMode {
+  try {
+    const raw = window.localStorage.getItem(SCHEME_STORAGE_KEY);
+    if (raw === 'auto' || raw === 'day' || raw === 'night') {
+      return raw;
+    }
+  } catch {
+    // Ignore storage access errors in private browsing
+  }
+  return 'auto';
+}
+
+export function saveSchemeMode(mode: SchemeMode): void {
+  try {
+    window.localStorage.setItem(SCHEME_STORAGE_KEY, mode);
+  } catch {
+    // Ignore storage access errors
+  }
 }
 
 function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
@@ -142,6 +256,8 @@ export function buildThemeTokens(seed: PaletteSeed, scheme: ColorScheme): Record
       '--surface-strong': `hsla(${h}, 24%, 100%, 0.92)`,
       '--surface-border': `hsla(${h}, 20%, 14%, 0.09)`,
       '--surface-highlight': `hsla(${h}, 30%, 100%, 0.85)`,
+      '--seg-track': `hsla(${h}, 20%, 16%, 0.065)`,
+      '--seg-thumb': `hsla(${h}, 30%, 100%, 0.96)`,
       '--ink': `hsl(${h}, 26%, 11%)`,
       '--ink-soft': `hsl(${h}, 14%, 42%)`,
       '--ink-faint': `hsl(${h}, 10%, 56%)`,
@@ -164,6 +280,8 @@ export function buildThemeTokens(seed: PaletteSeed, scheme: ColorScheme): Record
     '--surface-strong': `hsla(${h}, 22%, 14%, 0.92)`,
     '--surface-border': `hsla(${h}, 35%, 88%, 0.12)`,
     '--surface-highlight': `hsla(${h}, 40%, 92%, 0.16)`,
+    '--seg-track': `hsla(${h}, 24%, 10%, 0.78)`,
+    '--seg-thumb': `hsla(${h}, 22%, 28%, 0.92)`,
     '--ink': `hsl(${h}, 18%, 94%)`,
     '--ink-soft': `hsl(${h}, 12%, 64%)`,
     '--ink-faint': `hsl(${h}, 10%, 46%)`,

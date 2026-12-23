@@ -6,6 +6,8 @@
   --surface-strong: hsla(158, 24%, 100%, 0.92);
   --surface-border: hsla(158, 20%, 14%, 0.09);
   --surface-highlight: hsla(158, 30%, 100%, 0.85);
+  --seg-track: hsla(158, 20%, 16%, 0.065);
+  --seg-thumb: hsla(158, 30%, 100%, 0.96);
   --ink: hsl(158, 26%, 11%);
   --ink-soft: hsl(158, 14%, 42%);
   --ink-faint: hsl(158, 10%, 56%);
@@ -155,27 +157,78 @@ body.modal-open {
   letter-spacing: 0.06em;
 }
 
-.scheme-toggle {
-  border: 1px solid var(--surface-border);
-  background: var(--surface);
-  color: var(--ink);
-  backdrop-filter: blur(18px);
+.scheme-control {
+  --seg-w: 30px;
+  --seg-h: 26px;
+  --seg-pad: 3px;
+  --active-idx: 0;
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: repeat(3, var(--seg-w));
+  align-items: center;
+  padding: var(--seg-pad);
   border-radius: 999px;
-  padding: 6px 14px;
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  white-space: nowrap;
+  border: 1px solid var(--surface-border);
+  background: var(--seg-track);
+  backdrop-filter: blur(18px);
+  box-shadow: inset 0 1px 0 var(--surface-highlight);
+  flex-shrink: 0;
+}
+
+.scheme-thumb {
+  position: absolute;
+  top: var(--seg-pad);
+  left: var(--seg-pad);
+  width: var(--seg-w);
+  height: var(--seg-h);
+  border-radius: 999px;
+  background: var(--seg-thumb);
+  border: 1px solid var(--surface-border);
+  box-shadow: 0 2px 8px -2px rgba(0, 0, 0, 0.18);
+  transform: translateX(calc(var(--active-idx) * var(--seg-w)));
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), background-color 220ms ease;
+  pointer-events: none;
+}
+
+.scheme-opt {
+  position: relative;
+  z-index: 1;
+  width: var(--seg-w);
+  height: var(--seg-h);
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-soft);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
-  transition: background-color 200ms ease, color 200ms ease, transform 100ms ease;
+  transition: color 200ms ease, transform 100ms ease;
 }
 
-.scheme-toggle:hover {
-  background: var(--surface-strong);
+.scheme-opt:hover {
+  color: var(--ink);
 }
 
-.scheme-toggle:active {
-  transform: scale(0.95);
+.scheme-opt:active {
+  transform: scale(0.92);
+}
+
+.scheme-opt.is-active {
+  color: var(--ink);
+}
+
+.scheme-letter {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.01em;
+}
+
+.scheme-icon {
+  display: block;
 }
 
 /* Home stage */
@@ -864,9 +917,9 @@ body.modal-open {
     letter-spacing: 0.04em;
   }
 
-  .scheme-toggle {
-    padding: 5px 12px;
-    font-size: 12px;
+  .scheme-control {
+    --seg-w: 32px;
+    --seg-h: 28px;
   }
 
   .home-stage {
@@ -997,6 +1050,7 @@ body.modal-open {
 
 @media (prefers-reduced-motion: reduce) {
   .ambient-orb,
+  .scheme-thumb,
   .gallery-card-img,
   .gallery-card-hint,
   .zoom-backdrop,
@@ -1007,7 +1061,7 @@ body.modal-open {
 
 @media (prefers-reduced-transparency: reduce) {
   .btn-glass,
-  .scheme-toggle,
+  .scheme-control,
   .zoom-dock,
   .subpage-card,
   .gallery-card.is-locked {

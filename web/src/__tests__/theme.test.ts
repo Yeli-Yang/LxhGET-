@@ -2,17 +2,60 @@ import { describe, expect, it } from 'vitest';
 import {
   buildThemeTokens,
   extractHueAccentFromRgba,
+  formatMinutesHHMM,
+  getBeijingSunTimes,
   resolveAutoScheme,
+  resolveSchemeForMode,
 } from '../theme';
 
-describe('dynamic artwork theme and day/night auto switching', () => {
-  it('switches automatically between day (06:00-18:59) and night (19:00-05:59)', () => {
-    expect(resolveAutoScheme(new Date(2026, 11, 24, 5, 59))).toBe('night');
-    expect(resolveAutoScheme(new Date(2026, 11, 24, 6, 0))).toBe('day');
-    expect(resolveAutoScheme(new Date(2026, 11, 24, 14, 30))).toBe('day');
-    expect(resolveAutoScheme(new Date(2026, 11, 24, 18, 59))).toBe('day');
-    expect(resolveAutoScheme(new Date(2026, 11, 24, 19, 0))).toBe('night');
-    expect(resolveAutoScheme(new Date(2026, 11, 24, 23, 45))).toBe('night');
+describe('dynamic artwork theme and Beijing sunrise/sunset auto switching', () => {
+  it('computes accurate Beijing sunrise and sunset across all four seasons', () => {
+    const winter = getBeijingSunTimes(new Date('2026-12-22T12:00:00+08:00'));
+    expect(winter.sunriseMinutes).toBeGreaterThanOrEqual(7 * 60 + 30);
+    expect(winter.sunriseMinutes).toBeLessThanOrEqual(7 * 60 + 40);
+    expect(winter.sunsetMinutes).toBeGreaterThanOrEqual(16 * 60 + 48);
+    expect(winter.sunsetMinutes).toBeLessThanOrEqual(16 * 60 + 58);
+
+    const summer = getBeijingSunTimes(new Date('2026-06-21T12:00:00+08:00'));
+    expect(summer.sunriseMinutes).toBeGreaterThanOrEqual(4 * 60 + 42);
+    expect(summer.sunriseMinutes).toBeLessThanOrEqual(4 * 60 + 52);
+    expect(summer.sunsetMinutes).toBeGreaterThanOrEqual(19 * 60 + 42);
+    expect(summer.sunsetMinutes).toBeLessThanOrEqual(19 * 60 + 52);
+
+    const spring = getBeijingSunTimes(new Date('2026-03-20T12:00:00+08:00'));
+    expect(spring.sunriseMinutes).toBeGreaterThanOrEqual(6 * 60 + 13);
+    expect(spring.sunriseMinutes).toBeLessThanOrEqual(6 * 60 + 23);
+    expect(spring.sunsetMinutes).toBeGreaterThanOrEqual(18 * 60 + 20);
+    expect(spring.sunsetMinutes).toBeLessThanOrEqual(18 * 60 + 30);
+
+    const autumn = getBeijingSunTimes(new Date('2026-09-23T12:00:00+08:00'));
+    expect(autumn.sunriseMinutes).toBeGreaterThanOrEqual(5 * 60 + 57);
+    expect(autumn.sunriseMinutes).toBeLessThanOrEqual(6 * 60 + 7);
+    expect(autumn.sunsetMinutes).toBeGreaterThanOrEqual(18 * 60 + 5);
+    expect(autumn.sunsetMinutes).toBeLessThanOrEqual(18 * 60 + 15);
+  });
+
+  it('switches automatically using real Beijing sunrise/sunset rather than fixed 6-19 hours', () => {
+    // Winter (Dec 24): sunrise ~07:35, sunset ~16:54 CST
+    expect(resolveAutoScheme(new Date('2026-12-24T07:00:00+08:00'))).toBe('night');
+    expect(resolveAutoScheme(new Date('2026-12-24T07:45:00+08:00'))).toBe('day');
+    expect(resolveAutoScheme(new Date('2026-12-24T16:40:00+08:00'))).toBe('day');
+    expect(resolveAutoScheme(new Date('2026-12-24T17:10:00+08:00'))).toBe('night');
+
+    // Summer (Jun 21): sunrise ~04:46, sunset ~19:46 CST
+    expect(resolveAutoScheme(new Date('2026-06-21T04:30:00+08:00'))).toBe('night');
+    expect(resolveAutoScheme(new Date('2026-06-21T05:00:00+08:00'))).toBe('day');
+    expect(resolveAutoScheme(new Date('2026-06-21T19:30:00+08:00'))).toBe('day');
+    expect(resolveAutoScheme(new Date('2026-06-21T20:00:00+08:00'))).toBe('night');
+  });
+
+  it('resolves explicit day/night overrides and auto mode consistently', () => {
+    const winterEvening = new Date('2026-12-24T18:00:00+08:00');
+    expect(resolveSchemeForMode('auto', winterEvening)).toBe('night');
+    expect(resolveSchemeForMode('day', winterEvening)).toBe('day');
+    expect(resolveSchemeForMode('night', winterEvening)).toBe('night');
+    expect(formatMinutesHHMM(7 * 60 + 35)).toBe('07:35');
+    expect(formatMinutesHHMM(16 * 60 + 54)).toBe('16:54');
   });
 
   it('extracts vibrant artwork hue while ignoring neutral black/white margins', () => {

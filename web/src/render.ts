@@ -8,8 +8,12 @@ import {
   ColorScheme,
   DEFAULT_PALETTE,
   extractPaletteFromImage,
+  getBeijingSunTimes,
+  loadSavedSchemeMode,
   PaletteSeed,
-  resolveAutoScheme,
+  resolveSchemeForMode,
+  saveSchemeMode,
+  SchemeMode,
 } from './theme';
 import { detectInAppBrowser } from './ua';
 import { openArtworkViewer } from './viewer';
@@ -41,8 +45,60 @@ function navigateTo(route: Route): void {
   }
 }
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function createSchemeSvg(kind: 'sun' | 'moon'): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 18 18');
+  svg.setAttribute('width', '14');
+  svg.setAttribute('height', '14');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.75');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.classList.add('scheme-icon');
+
+  if (kind === 'sun') {
+    const core = document.createElementNS(SVG_NS, 'circle');
+    core.setAttribute('cx', '9');
+    core.setAttribute('cy', '9');
+    core.setAttribute('r', '3.3');
+    svg.append(core);
+
+    const rays: ReadonlyArray<readonly [number, number, number, number]> = [
+      [9, 1.8, 9, 3.4],
+      [9, 14.6, 9, 16.2],
+      [1.8, 9, 3.4, 9],
+      [14.6, 9, 16.2, 9],
+      [3.9, 3.9, 5.05, 5.05],
+      [12.95, 12.95, 14.1, 14.1],
+      [14.1, 3.9, 12.95, 5.05],
+      [5.05, 12.95, 3.9, 14.1],
+    ];
+    for (const [x1, y1, x2, y2] of rays) {
+      const line = document.createElementNS(SVG_NS, 'line');
+      line.setAttribute('x1', String(x1));
+      line.setAttribute('y1', String(y1));
+      line.setAttribute('x2', String(x2));
+      line.setAttribute('y2', String(y2));
+      svg.append(line);
+    }
+    return svg;
+  }
+
+  const moon = document.createElementNS(SVG_NS, 'path');
+  moon.setAttribute('d', 'M14.6 10.7A5.8 5.8 0 0 1 7.3 3.4a5.9 5.9 0 1 0 7.3 7.3Z');
+  svg.append(moon);
+  return svg;
+}
+
+const SCHEME_MODES: readonly SchemeMode[] = ['auto', 'day', 'night'];
+
 export class AppShell {
   private carousel: CarouselHandle | null = null;
+  private schemeMode: SchemeMode;
   private scheme: ColorScheme;
   private palette: PaletteSeed = DEFAULT_PALETTE;
   private activeSlotIndex: number | null = null;
@@ -54,9 +110,20 @@ export class AppShell {
     private errorMsg: string | null,
     private readonly onRetry: () => void,
   ) {
-    this.scheme = resolveAutoScheme();
+    this.schemeMode = loadSavedSchemeMode();
+    this.scheme = resolveSchemeForMode(this.schemeMode);
     applyTheme(this.palette, this.scheme);
     window.addEventListener('hashchange', () => this.render());
+    // Refresh automatic Beijing sunrise/sunset state every minute while tab stays open
+    window.setInterval(() => {
+      if (this.schemeMode !== 'auto') return;
+      const next = resolveSchemeForMode('auto');
+      if (next !== this.scheme) {
+        this.scheme = next;
+        applyTheme(this.palette, this.scheme);
+      }
+      this.syncSchemeControl();
+    }, 60_000);
   }
 
   updateData(manifest: Manifest | null, errorMsg: string | null): void {
@@ -66,16 +133,70 @@ export class AppShell {
     this.render();
   }
 
-  private toggleScheme(): void {
-    this.scheme = this.scheme === 'day' ? 'night' : 'day';
+  private setSchemeMode(mode: SchemeMode): void {
+    this.schemeMode = mode;
+    saveSchemeMode(mode);
+    this.scheme = resolveSchemeForMode(mode);
     applyTheme(this.palette, this.scheme);
-    const btn = this.root.querySelector('.scheme-toggle') as HTMLButtonElement | null;
-    if (btn) this.syncSchemeButton(btn);
+    this.syncSchemeControl();
   }
 
-  private syncSchemeButton(btn: HTMLButtonElement): void {
-    btn.textContent = this.scheme === 'day' ? '☀ 日间' : '☾ 夜间';
-    btn.setAttribute('aria-label', this.scheme === 'day' ? '切换为夜间暗色' : '切换为日间亮色');
+  private buildSchemeControl(): HTMLElement {
+    const group = el('div', 'scheme-control');
+    group.setAttribute('role', 'radiogroup');
+    group.setAttribute('aria-label', '外观模式');
+
+    const thumb = el('span', 'scheme-thumb');
+    thumb.setAttribute('aria-hidden', 'true');
+    group.append(thumb);
+
+    for (const mode of SCHEME_MODES) {
+      const btn = el('button', 'scheme-opt');
+      btn.type = 'button';
+      btn.dataset.mode = mode;
+      btn.setAttribute('role', 'radio');
+      if (mode === 'auto') {
+        const letter = el('span', 'scheme-letter', 'A');
+        letter.setAttribute('aria-hidden', 'true');
+        btn.append(letter);
+      } else if (mode === 'day') {
+        btn.append(createSchemeSvg('sun'));
+        btn.setAttribute('aria-label', '日间亮色');
+        btn.title = '日间亮色';
+      } else {
+        btn.append(createSchemeSvg('moon'));
+        btn.setAttribute('aria-label', '夜间暗色');
+        btn.title = '夜间暗色';
+      }
+      btn.addEventListener('click', () => this.setSchemeMode(mode));
+      group.append(btn);
+    }
+
+    this.syncSchemeControl(group);
+    return group;
+  }
+
+  private syncSchemeControl(target?: HTMLElement | null): void {
+    const group = target ?? (this.root.querySelector('.scheme-control') as HTMLElement | null);
+    if (!group) return;
+
+    const idx = Math.max(0, SCHEME_MODES.indexOf(this.schemeMode));
+    group.style.setProperty('--active-idx', String(idx));
+
+    const sun = getBeijingSunTimes();
+    const autoLabel = `自动 · 跟随北京日出 ${sun.sunriseText} / 日落 ${sun.sunsetText}`;
+
+    const buttons = group.querySelectorAll<HTMLButtonElement>('.scheme-opt');
+    buttons.forEach((btn) => {
+      const mode = btn.dataset.mode as SchemeMode | undefined;
+      const isSelected = mode === this.schemeMode;
+      btn.classList.toggle('is-active', isSelected);
+      btn.setAttribute('aria-checked', String(isSelected));
+      if (mode === 'auto') {
+        btn.setAttribute('aria-label', autoLabel);
+        btn.title = autoLabel;
+      }
+    });
   }
 
   private applyPaletteFromImage(img: HTMLImageElement | null): void {
@@ -153,12 +274,8 @@ export class AppShell {
     });
     brand.append(el('span', 'brand-title', this.config.display_name));
 
-    const schemeBtn = el('button', 'scheme-toggle');
-    schemeBtn.type = 'button';
-    this.syncSchemeButton(schemeBtn);
-    schemeBtn.addEventListener('click', () => this.toggleScheme());
-
-    header.append(brand, schemeBtn);
+    const schemeControl = this.buildSchemeControl();
+    header.append(brand, schemeControl);
     this.root.append(header);
 
     const route = currentRoute();
