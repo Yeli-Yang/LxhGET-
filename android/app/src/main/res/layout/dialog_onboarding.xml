@@ -1,100 +1,115 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@color/surface">
+    android:background="@android:color/transparent">
 
     <LinearLayout
+        android:id="@+id/onboardingRoot"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:padding="22dp">
 
         <TextView
+            android:id="@+id/tvOnboardingTitle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:fontFamily="serif"
+            android:letterSpacing="0.04"
             android:text="初次见面，先一次配齐"
             android:textColor="@color/ink"
             android:textSize="22sp"
             android:textStyle="bold" />
 
         <TextView
+            android:id="@+id/tvOnboardingDesc"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
+            android:lineSpacingMultiplier="1.3"
             android:text="选好壁纸生效范围并打开必要的后台保活，之后每逢官方更新节气图都会安静自动换上，不必反复折腾。"
             android:textColor="@color/ink_muted"
-            android:textSize="14sp" />
+            android:textSize="13sp" />
 
         <!-- Step 1: Mandatory target choice -->
         <TextView
+            android:id="@+id/tvStep1Heading"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
+            android:layout_marginTop="18dp"
             android:text="1. 选择自动更换范围（必选）"
             android:textColor="@color/ink"
-            android:textSize="15sp"
+            android:textSize="14sp"
             android:textStyle="bold" />
 
-        <RadioGroup
-            android:id="@+id/rgTarget"
+        <LinearLayout
+            android:id="@+id/cardStep1"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:orientation="vertical">
+            android:orientation="vertical"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="8dp">
 
-            <RadioButton
-                android:id="@+id/rbBoth"
+            <RadioGroup
+                android:id="@+id/rgTarget"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="锁屏 + 桌面"
-                android:textColor="@color/ink" />
+                android:orientation="vertical">
 
-            <RadioButton
-                android:id="@+id/rbLock"
+                <RadioButton
+                    android:id="@+id/rbBoth"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="锁屏 + 桌面"
+                    android:textColor="@color/ink" />
+
+                <RadioButton
+                    android:id="@+id/rbLock"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="仅锁屏（保留你当前的桌面壁纸）"
+                    android:textColor="@color/ink" />
+
+                <RadioButton
+                    android:id="@+id/rbHome"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="仅桌面"
+                    android:textColor="@color/ink" />
+            </RadioGroup>
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/swAutoUpdate"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="仅锁屏（保留你当前的桌面壁纸）"
+                android:layout_marginTop="4dp"
+                android:checked="true"
+                android:text="开启节气自动换壁纸"
                 android:textColor="@color/ink" />
-
-            <RadioButton
-                android:id="@+id/rbHome"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="仅桌面"
-                android:textColor="@color/ink" />
-        </RadioGroup>
-
-        <com.google.android.material.materialswitch.MaterialSwitch
-            android:id="@+id/swAutoUpdate"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:checked="true"
-            android:text="开启节气自动换壁纸"
-            android:textColor="@color/ink" />
+        </LinearLayout>
 
         <!-- Step 2: Upfront permissions & keep-alive checklist -->
         <TextView
+            android:id="@+id/tvStep2Heading"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="18dp"
             android:text="2. 权限与后台保活（建议一次点绿）"
             android:textColor="@color/ink"
-            android:textSize="15sp"
+            android:textSize="14sp"
             android:textStyle="bold" />
 
         <!-- Row: Notification permission -->
         <LinearLayout
+            android:id="@+id/rowNotif"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:background="@color/paper"
+            android:layout_marginTop="8dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:padding="12dp">
+            android:padding="13dp">
 
             <LinearLayout
                 android:layout_width="0dp"
@@ -103,6 +118,7 @@
                 android:orientation="vertical">
 
                 <TextView
+                    android:id="@+id/tvNotifTitle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="通知权限"
@@ -111,8 +127,10 @@
                     android:textStyle="bold" />
 
                 <TextView
+                    android:id="@+id/tvNotifDesc"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
                     android:text="系统拦截后台换锁屏时，发提醒让你一键换上"
                     android:textColor="@color/ink_muted"
                     android:textSize="12sp" />
@@ -120,25 +138,26 @@
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnGrantNotif"
-                style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="wrap_content"
                 android:layout_height="36dp"
-                android:layout_marginStart="8dp"
+                android:layout_marginStart="10dp"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:paddingHorizontal="14dp"
                 android:text="开启"
                 android:textSize="12sp" />
         </LinearLayout>
 
         <!-- Row: Battery optimization whitelist -->
         <LinearLayout
+            android:id="@+id/rowBattery"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:background="@color/paper"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:padding="12dp">
+            android:padding="13dp">
 
             <LinearLayout
                 android:layout_width="0dp"
@@ -147,6 +166,7 @@
                 android:orientation="vertical">
 
                 <TextView
+                    android:id="@+id/tvBatteryTitle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="忽略电池优化白名单"
@@ -155,8 +175,10 @@
                     android:textStyle="bold" />
 
                 <TextView
+                    android:id="@+id/tvBatteryDesc"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
                     android:text="防止系统休眠杀掉后台同步任务导致漏更"
                     android:textColor="@color/ink_muted"
                     android:textSize="12sp" />
@@ -164,12 +186,13 @@
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnGrantBattery"
-                style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="wrap_content"
                 android:layout_height="36dp"
-                android:layout_marginStart="8dp"
+                android:layout_marginStart="10dp"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:paddingHorizontal="14dp"
                 android:text="一键加入"
                 android:textSize="12sp" />
         </LinearLayout>
@@ -180,10 +203,9 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:background="@color/paper"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:padding="12dp">
+            android:padding="13dp">
 
             <LinearLayout
                 android:layout_width="0dp"
@@ -204,18 +226,20 @@
                     android:id="@+id/tvOemDesc"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
                     android:textColor="@color/ink_muted"
                     android:textSize="12sp" />
             </LinearLayout>
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnOpenOemAutostart"
-                style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="wrap_content"
                 android:layout_height="36dp"
-                android:layout_marginStart="8dp"
+                android:layout_marginStart="10dp"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:paddingHorizontal="14dp"
                 android:text="去设置"
                 android:textSize="12sp" />
         </LinearLayout>
@@ -230,22 +254,27 @@
             android:textSize="13sp"
             android:visibility="gone" />
 
-        <!-- Two explicit finish buttons -->
+        <!-- Two explicit Liquid Glass finish buttons -->
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnFinishAndApply"
             android:layout_width="match_parent"
             android:layout_height="48dp"
-            android:layout_marginTop="16dp"
-            android:text="完成并立即换上最新节气" />
+            android:layout_marginTop="18dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:text="完成并立即换上最新节气"
+            android:textSize="15sp"
+            android:textStyle="bold" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnFinishSaveOnly"
-            style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="match_parent"
-            android:layout_height="44dp"
-            android:layout_marginTop="8dp"
+            android:layout_height="46dp"
+            android:layout_marginTop="10dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
             android:text="仅保存设置（下次节气自动生效）"
-            android:textColor="@color/ink"
-            app:strokeColor="@color/line" />
+            android:textSize="14sp"
+            android:textStyle="bold" />
     </LinearLayout>
 </ScrollView>

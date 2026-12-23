@@ -1,16 +1,25 @@
-<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Minimalist framed solar-term horizon emblem (clean, generic, fork-friendly) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M35,30H73A5,5 0,0 1,78 35V73A5,5 0,0 1,73 78H35A5,5 0,0 1,30 73V35A5,5 0,0 1,35 30Z"
+        android:strokeWidth="3.2"
+        android:strokeColor="#15734E" />
     <path
         android:fillColor="#15734E"
-        android:pathData="M30,68V38l14,12h20l14,-12v30c0,10 -9,17 -24,17s-24,-7 -24,-17z" />
+        android:pathData="M62,43m-6.5,0a6.5,6.5 0,1 1,13 0a6.5,6.5 0,1 1,-13 0" />
     <path
-        android:fillColor="#F2F5F2"
-        android:pathData="M45,60m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0" />
+        android:fillColor="#15734E"
+        android:fillAlpha="0.22"
+        android:pathData="M31.5,63C42,54 51,55 60,62C66,66.5 72,65 76.5,61V73A3.5,3.5 0,0 1,73 76.5H35A3.5,3.5 0,0 1,31.5 73Z" />
     <path
-        android:fillColor="#F2F5F2"
-        android:pathData="M63,60m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0" />
+        android:fillColor="#00000000"
+        android:pathData="M31.5,63C42,54 51,55 60,62C66,66.5 72,65 76.5,61"
+        android:strokeWidth="2.8"
+        android:strokeColor="#15734E"
+        android:strokeLineCap="round" />
 </vector>

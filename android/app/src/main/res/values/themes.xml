@@ -11,7 +11,18 @@
         <item name="colorOnSurfaceVariant">@color/ink_muted</item>
         <item name="colorOutline">@color/line</item>
         <item name="android:windowBackground">@color/paper</item>
-        <item name="android:statusBarColor">@color/paper</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">true</item>
+        <item name="bottomSheetDialogTheme">@style/ThemeOverlay.LxhWallpaper.GlassBottomSheet</item>
+    </style>
+
+    <style name="ThemeOverlay.LxhWallpaper.GlassBottomSheet" parent="ThemeOverlay.Material3.BottomSheetDialog">
+        <item name="bottomSheetStyle">@style/Widget.LxhWallpaper.TransparentBottomSheet</item>
+    </style>
+
+    <style name="Widget.LxhWallpaper.TransparentBottomSheet" parent="Widget.Material3.BottomSheet.Modal">
+        <item name="android:background">@android:color/transparent</item>
+        <item name="backgroundTint">@android:color/transparent</item>
     </style>
 </resources>

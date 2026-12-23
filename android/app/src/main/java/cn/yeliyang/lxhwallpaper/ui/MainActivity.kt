@@ -1,14 +1,20 @@
 package cn.yeliyang.lxhwallpaper.ui
 
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.widget.ImageViewCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import cn.yeliyang.lxhwallpaper.BuildConfig
@@ -20,9 +26,15 @@ import cn.yeliyang.lxhwallpaper.data.Manifest
 import cn.yeliyang.lxhwallpaper.data.ManifestFetchResult
 import cn.yeliyang.lxhwallpaper.data.ManifestParser
 import cn.yeliyang.lxhwallpaper.databinding.ActivityMainBinding
+import cn.yeliyang.lxhwallpaper.domain.AppPalette
+import cn.yeliyang.lxhwallpaper.domain.ColorScheme
+import cn.yeliyang.lxhwallpaper.domain.PaletteSeed
+import cn.yeliyang.lxhwallpaper.domain.PolarState
 import cn.yeliyang.lxhwallpaper.domain.PollScheduler
+import cn.yeliyang.lxhwallpaper.domain.SchemeMode
 import cn.yeliyang.lxhwallpaper.domain.SyncAction
 import cn.yeliyang.lxhwallpaper.domain.SyncDecision
+import cn.yeliyang.lxhwallpaper.domain.ThemeEngine
 import cn.yeliyang.lxhwallpaper.domain.WallpaperTarget
 import cn.yeliyang.lxhwallpaper.wallpaper.GallerySaver
 import cn.yeliyang.lxhwallpaper.wallpaper.KeepAliveHelper
@@ -46,6 +58,15 @@ class MainActivity :
     private var pendingSafSourceFile: File? = null
     private var isApplyingWallpaper: Boolean = false
 
+    private var schemeMode: SchemeMode = SchemeMode.AUTO
+    private var paletteSeed: PaletteSeed = ThemeEngine.DEFAULT_SEED
+    private var activePalette: AppPalette = ThemeEngine.buildPalette(
+        ThemeEngine.DEFAULT_SEED,
+        ThemeEngine.resolveSchemeForMode(SchemeMode.AUTO),
+    )
+
+    fun currentPalette(): AppPalette = activePalette
+
     private val safCreateLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("image/*"),
     ) { uri ->
@@ -60,8 +81,10 @@ class MainActivity :
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+
         ViewCompat.setOnApplyWindowInsetsListener(binding.rootContainer) { view, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
@@ -71,13 +94,26 @@ class MainActivity :
         }
         app = application as LxhApp
 
-        adapter = GalleryAdapter { issue ->
-            val sheet = IssueDetailBottomSheet()
-            sheet.setIssue(issue)
-            sheet.show(supportFragmentManager, IssueDetailBottomSheet.TAG)
+        // Rounded artwork frame + tap hero to inspect full artwork sheet
+        LiquidGlassViewHelper.clipRoundedCorners(binding.heroImage, 18f)
+        binding.heroImage.setOnClickListener {
+            val latest = currentManifest?.latestIssue() ?: return@setOnClickListener
+            openIssueDetail(latest)
         }
+        LiquidGlassViewHelper.attachLiquidPressFeedback(binding.heroImage, pressScale = 0.985f)
+
+        // Vertical 2-column Photo Library grid ("节气图库") — NOT a horizontal carousel
+        adapter = GalleryAdapter(activePalette) { issue -> openIssueDetail(issue) }
         binding.galleryRecycler.layoutManager = GridLayoutManager(this, 2)
         binding.galleryRecycler.adapter = adapter
+
+        // Icon-only Liquid Glass 3-mode theme control: A | Sun | Moon
+        binding.btnSchemeAuto.setOnClickListener { selectSchemeMode(SchemeMode.AUTO, announceAuto = true) }
+        binding.btnSchemeDay.setOnClickListener { selectSchemeMode(SchemeMode.DAY, announceAuto = false) }
+        binding.btnSchemeNight.setOnClickListener { selectSchemeMode(SchemeMode.NIGHT, announceAuto = false) }
+        LiquidGlassViewHelper.attachLiquidPressFeedback(binding.btnSchemeAuto, pressScale = 0.92f)
+        LiquidGlassViewHelper.attachLiquidPressFeedback(binding.btnSchemeDay, pressScale = 0.92f)
+        LiquidGlassViewHelper.attachLiquidPressFeedback(binding.btnSchemeNight, pressScale = 0.92f)
 
         binding.swipeRefresh.setOnRefreshListener {
             refreshManifest(allowForegroundAutoCatchUp = true)
@@ -86,6 +122,7 @@ class MainActivity :
         binding.btnSettings.setOnClickListener {
             SettingsBottomSheet().show(supportFragmentManager, SettingsBottomSheet.TAG)
         }
+        LiquidGlassViewHelper.attachLiquidPressFeedback(binding.btnSettings, pressScale = 0.92f)
 
         binding.btnStatusRetry.setOnClickListener {
             refreshManifest(allowForegroundAutoCatchUp = true)
@@ -125,8 +162,14 @@ class MainActivity :
             }
         }
 
+        // Apply initial Liquid Glass palette immediately so frame 1 is styled cleanly
+        applyVisualTheme(animateThumb = false)
+
         lifecycleScope.launch {
             val settings = app.prefs.current()
+            schemeMode = settings.schemeMode
+            applyVisualTheme(animateThumb = false)
+
             settings.cachedManifestJson?.let { raw ->
                 runCatching { ManifestParser.parse(raw) }.getOrNull()?.let { cached ->
                     currentManifest = cached
@@ -143,8 +186,152 @@ class MainActivity :
 
     override fun onStart() {
         super.onStart()
+        if (schemeMode == SchemeMode.AUTO) {
+            applyVisualTheme(animateThumb = false)
+        }
         updateSettingsBadge()
         refreshManifest(allowForegroundAutoCatchUp = true)
+    }
+
+    private fun selectSchemeMode(mode: SchemeMode, announceAuto: Boolean) {
+        schemeMode = mode
+        applyVisualTheme(animateThumb = true)
+        lifecycleScope.launch {
+            app.prefs.setSchemeMode(mode)
+        }
+        if (announceAuto) {
+            val sun = ThemeEngine.currentLocalSunTimes()
+            val msg = when (sun.polarState) {
+                PolarState.POLAR_DAY -> "自动 · ${sun.location.label}极昼（日间）"
+                PolarState.POLAR_NIGHT -> "自动 · ${sun.location.label}极夜（夜间）"
+                PolarState.NORMAL -> "自动 · ${sun.location.label}日出 ${sun.sunriseText} / 日落 ${sun.sunsetText}"
+            }
+            toast(msg)
+        }
+    }
+
+    private fun applyVisualTheme(animateThumb: Boolean) {
+        val resolvedScheme = ThemeEngine.resolveSchemeForMode(schemeMode)
+        val palette = ThemeEngine.buildPalette(paletteSeed, resolvedScheme)
+        activePalette = palette
+
+        // Edge-to-edge system bar icon polarity matching Day / Night
+        val isLight = palette.scheme == ColorScheme.DAY
+        val insetsController = WindowInsetsControllerCompat(window, window.decorView)
+        insetsController.isAppearanceLightStatusBars = isLight
+        insetsController.isAppearanceLightNavigationBars = isLight
+
+        // Ambient artwork-tinted radial backdrop
+        binding.ambientBackdrop.background = LiquidGlassViewHelper.buildAmbientBackdrop(palette)
+        binding.swipeRefresh.setColorSchemeColors(palette.accent)
+        binding.swipeRefresh.setProgressBackgroundColorSchemeColor(palette.surfaceStrong)
+
+        // Top chrome typography + Liquid Glass [A | Sun | Moon] control + circular Liquid Glass settings button
+        binding.topTitle.setTextColor(palette.ink)
+        binding.schemeControl.background = LiquidGlassViewHelper.buildSegmentedTrack(this, palette)
+        binding.schemeThumb.background = LiquidGlassViewHelper.buildSegmentedThumb(this, palette)
+
+        val thumbStepPx = LiquidGlassViewHelper.dp(this, 30.6f)
+        val targetIndex = when (schemeMode) {
+            SchemeMode.AUTO -> 0
+            SchemeMode.DAY -> 1
+            SchemeMode.NIGHT -> 2
+        }
+        val targetX = targetIndex * thumbStepPx
+        if (animateThumb) {
+            binding.schemeThumb.animate()
+                .translationX(targetX)
+                .setDuration(260L)
+                .setInterpolator(DecelerateInterpolator(1.6f))
+                .start()
+        } else {
+            binding.schemeThumb.translationX = targetX
+        }
+
+        binding.btnSchemeAuto.setTextColor(if (schemeMode == SchemeMode.AUTO) palette.ink else palette.inkSoft)
+        ImageViewCompat.setImageTintList(
+            binding.btnSchemeDay,
+            ColorStateList.valueOf(if (schemeMode == SchemeMode.DAY) palette.ink else palette.inkSoft),
+        )
+        ImageViewCompat.setImageTintList(
+            binding.btnSchemeNight,
+            ColorStateList.valueOf(if (schemeMode == SchemeMode.NIGHT) palette.ink else palette.inkSoft),
+        )
+
+        binding.btnSettings.background = LiquidGlassViewHelper.buildLiquidGlassButtonDrawable(
+            this,
+            palette,
+            accent = false,
+            cornerRadiusDp = 999f,
+        )
+        ImageViewCompat.setImageTintList(binding.btnSettings, ColorStateList.valueOf(palette.ink))
+        binding.settingsDot.background = LiquidGlassViewHelper.buildPillBadge(this, palette.accent)
+
+        // Optional banners
+        binding.noticeBanner.background = LiquidGlassViewHelper.buildGlassSurface(
+            this,
+            palette,
+            cornerRadiusDp = 18f,
+            strong = true,
+        )
+        binding.noticeBanner.setTextColor(palette.ink)
+
+        binding.updateBanner.background = LiquidGlassViewHelper.buildGlassSurface(
+            this,
+            palette,
+            cornerRadiusDp = 20f,
+            strong = true,
+        )
+        binding.updateBannerText.setTextColor(palette.ink)
+        LiquidGlassViewHelper.applyLiquidButton(binding.btnUpdateDownload, palette, accent = true)
+        binding.btnUpdateDismiss.setTextColor(palette.inkSoft)
+
+        binding.statusBanner.background = LiquidGlassViewHelper.buildGlassSurface(
+            this,
+            palette,
+            cornerRadiusDp = 20f,
+            customBg = palette.warnBg,
+            customBorder = palette.surfaceBorder,
+        )
+        binding.statusBannerText.setTextColor(palette.warnInk)
+        LiquidGlassViewHelper.applyLiquidButton(binding.btnStatusRetry, palette, accent = false)
+        binding.btnStatusOpenWeb.setTextColor(palette.warnInk)
+
+        // Featured latest hero frosted glass card + Liquid Glass CTA buttons
+        binding.heroContainer.background = LiquidGlassViewHelper.buildGlassSurface(
+            this,
+            palette,
+            cornerRadiusDp = 24f,
+        )
+        binding.heroImage.setBackgroundColor(palette.bg)
+        binding.heroTitle.setTextColor(palette.ink)
+        binding.heroLatestBadge.background = LiquidGlassViewHelper.buildPillBadge(this, palette.accentSoft)
+        binding.heroLatestBadge.setTextColor(palette.accent)
+        binding.heroMeta.setTextColor(palette.inkSoft)
+        binding.heroSyncInfo.background = LiquidGlassViewHelper.buildPillBadge(
+            this,
+            palette.accentSoft,
+            palette.surfaceBorder,
+        )
+        binding.heroSyncInfo.setTextColor(palette.accent)
+        LiquidGlassViewHelper.applyLiquidButton(binding.btnApplyLatest, palette, accent = true)
+        LiquidGlassViewHelper.applyLiquidButton(binding.btnSaveLatestOrig, palette, accent = false)
+
+        // Vertical Photo Library header + cards
+        binding.galleryHeading.setTextColor(palette.ink)
+        binding.galleryCount.background = LiquidGlassViewHelper.buildPillBadge(
+            this,
+            palette.surface,
+            palette.surfaceBorder,
+        )
+        binding.galleryCount.setTextColor(palette.inkSoft)
+        adapter.updateStyle(palette, currentManifest?.latestIssue()?.id)
+    }
+
+    private fun openIssueDetail(issue: IssueItem) {
+        val sheet = IssueDetailBottomSheet()
+        sheet.setIssue(issue)
+        sheet.show(supportFragmentManager, IssueDetailBottomSheet.TAG)
     }
 
     override fun onOnboardingFinished(
@@ -294,23 +481,41 @@ class MainActivity :
             val latest = manifest.latestIssue()
             if (latest == null) {
                 binding.heroTitle.text = "等待首期节气图上线"
+                binding.heroLatestBadge.visibility = View.GONE
                 binding.heroMeta.text = "官方发布新节气图后将自动显示在这里"
-                binding.heroSyncInfo.text = ""
+                binding.heroSyncInfo.visibility = View.GONE
+                binding.galleryCount.visibility = View.GONE
                 adapter.submitList(emptyList())
                 return@launch
             }
 
             val heroUrl = "${BuildConfig.SITE_URL.trimEnd('/')}${latest.display.url}"
-            binding.heroImage.load(heroUrl) { crossfade(true) }
+            binding.heroImage.load(heroUrl) {
+                crossfade(true)
+                allowHardware(false)
+                listener(
+                    onSuccess = { _, result ->
+                        val bmp = (result.drawable as? BitmapDrawable)?.bitmap
+                        if (bmp != null) {
+                            paletteSeed = LiquidGlassViewHelper.extractSeedFromBitmap(bmp)
+                            applyVisualTheme(animateThumb = false)
+                        }
+                    },
+                )
+            }
             binding.heroTitle.text = latest.title
+            binding.heroLatestBadge.visibility = View.VISIBLE
             binding.heroMeta.text = "${latest.date}  ·  ${latest.sourceCredit}"
 
             val nextStr = manifest.nextExpected?.let {
-                "预计下期：${it.date} ${it.label.orEmpty()}".trim()
+                "下期预计 ${it.date} ${it.label.orEmpty()}".trim()
             } ?: "已启用自动更新"
-            val autoLabel = if (settings.autoUpdate) "自动同步已开启（$nextStr）" else "自动同步已关闭"
-            binding.heroSyncInfo.text = autoLabel
+            binding.heroSyncInfo.text = if (settings.autoUpdate) "自动同步已开启 · $nextStr" else "自动同步已关闭"
+            binding.heroSyncInfo.visibility = View.VISIBLE
 
+            binding.galleryCount.text = "共 ${manifest.issues.size} 期"
+            binding.galleryCount.visibility = if (manifest.issues.isNotEmpty()) View.VISIBLE else View.GONE
+            adapter.updateStyle(activePalette, latest.id)
             adapter.submitList(manifest.issues)
         }
     }

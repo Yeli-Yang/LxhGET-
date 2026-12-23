@@ -7,8 +7,11 @@ import android.view.ViewGroup
 import cn.yeliyang.lxhwallpaper.BuildConfig
 import cn.yeliyang.lxhwallpaper.data.IssueItem
 import cn.yeliyang.lxhwallpaper.databinding.SheetIssueDetailBinding
+import cn.yeliyang.lxhwallpaper.domain.SchemeMode
+import cn.yeliyang.lxhwallpaper.domain.ThemeEngine
 import coil.load
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
+import java.util.Locale
 
 class IssueDetailBottomSheet : BottomSheetDialogFragment() {
 
@@ -43,9 +46,28 @@ class IssueDetailBottomSheet : BottomSheetDialogFragment() {
             return
         }
 
+        val ctx = requireContext()
+        val palette = (activity as? MainActivity)?.currentPalette()
+            ?: ThemeEngine.buildPalette(
+                ThemeEngine.DEFAULT_SEED,
+                ThemeEngine.resolveSchemeForMode(SchemeMode.AUTO),
+            )
+
+        binding.detailSheetRoot.background = LiquidGlassViewHelper.buildSheetBackground(ctx, palette)
+        binding.detailHandle.background = LiquidGlassViewHelper.buildPillBadge(ctx, palette.surfaceBorder)
+        LiquidGlassViewHelper.clipRoundedCorners(binding.detailImage, 18f)
+        binding.detailImage.setBackgroundColor(palette.bg)
+
         binding.detailTitle.text = item.title
-        val mb = String.format("%.2f MB", item.orig.sizeBytes / (1024.0 * 1024.0))
+        binding.detailTitle.setTextColor(palette.ink)
+        val mb = String.format(Locale.US, "%.2f MB", item.orig.sizeBytes / (1024.0 * 1024.0))
         binding.detailMeta.text = "${item.date}  ·  原图 ${item.orig.w}×${item.orig.h}（$mb）  ·  ${item.sourceCredit}"
+        binding.detailMeta.setTextColor(palette.inkSoft)
+        binding.detailNote.setTextColor(palette.inkFaint)
+
+        LiquidGlassViewHelper.applyLiquidButton(binding.btnDetailApply, palette, accent = true)
+        LiquidGlassViewHelper.applyLiquidButton(binding.btnDetailSave, palette, accent = false)
+
         val previewUrl = "${BuildConfig.SITE_URL.trimEnd('/')}${item.display.url}"
         binding.detailImage.load(previewUrl) {
             crossfade(true)

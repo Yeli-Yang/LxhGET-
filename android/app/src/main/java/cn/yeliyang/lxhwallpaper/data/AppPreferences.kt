@@ -13,6 +13,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import cn.yeliyang.lxhwallpaper.domain.AppliedBy
 import cn.yeliyang.lxhwallpaper.domain.AppliedWallpaper
 import cn.yeliyang.lxhwallpaper.domain.IssueRef
+import cn.yeliyang.lxhwallpaper.domain.SchemeMode
 import cn.yeliyang.lxhwallpaper.domain.SyncStateSnapshot
 import cn.yeliyang.lxhwallpaper.domain.WallpaperTarget
 import kotlinx.coroutines.flow.Flow
@@ -46,6 +47,7 @@ data class UserSettings(
     val lastSyncMessage: String? = null,
     val dismissedUpdateVersionCode: Int = 0,
     val pendingSaveOnlyAnchor: Boolean = false,
+    val schemeMode: SchemeMode = SchemeMode.AUTO,
 ) {
     fun toSyncSnapshot(): SyncStateSnapshot = SyncStateSnapshot(
         onboardingDone = onboardingDone,
@@ -78,6 +80,7 @@ class AppPreferences(private val context: Context) {
         val LAST_SYNC_MESSAGE = stringPreferencesKey("last_sync_message")
         val DISMISSED_UPDATE_CODE = intPreferencesKey("dismissed_update_code")
         val PENDING_SAVE_ONLY_ANCHOR = booleanPreferencesKey("pending_save_only_anchor")
+        val SCHEME_MODE = stringPreferencesKey("scheme_mode")
     }
 
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { p ->
@@ -98,6 +101,9 @@ class AppPreferences(private val context: Context) {
         val status = p[Keys.LAST_SYNC_STATUS]
             ?.let { runCatching { LastSyncStatus.valueOf(it) }.getOrNull() }
             ?: LastSyncStatus.IDLE
+        val schemeMode = p[Keys.SCHEME_MODE]
+            ?.let { runCatching { SchemeMode.valueOf(it) }.getOrNull() }
+            ?: SchemeMode.AUTO
 
         UserSettings(
             onboardingDone = p[Keys.ONBOARDING_DONE] ?: false,
@@ -115,6 +121,7 @@ class AppPreferences(private val context: Context) {
             lastSyncMessage = p[Keys.LAST_SYNC_MESSAGE],
             dismissedUpdateVersionCode = p[Keys.DISMISSED_UPDATE_CODE] ?: 0,
             pendingSaveOnlyAnchor = p[Keys.PENDING_SAVE_ONLY_ANCHOR] ?: false,
+            schemeMode = schemeMode,
         )
     }
 
@@ -234,5 +241,9 @@ class AppPreferences(private val context: Context) {
 
     suspend fun dismissUpdateVersion(versionCode: Int) {
         context.dataStore.edit { it[Keys.DISMISSED_UPDATE_CODE] = versionCode }
+    }
+
+    suspend fun setSchemeMode(mode: SchemeMode) {
+        context.dataStore.edit { it[Keys.SCHEME_MODE] = mode.name }
     }
 }

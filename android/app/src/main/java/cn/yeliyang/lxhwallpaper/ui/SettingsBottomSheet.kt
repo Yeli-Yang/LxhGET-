@@ -13,6 +13,8 @@ import androidx.lifecycle.lifecycleScope
 import cn.yeliyang.lxhwallpaper.BuildConfig
 import cn.yeliyang.lxhwallpaper.LxhApp
 import cn.yeliyang.lxhwallpaper.databinding.SheetSettingsBinding
+import cn.yeliyang.lxhwallpaper.domain.SchemeMode
+import cn.yeliyang.lxhwallpaper.domain.ThemeEngine
 import cn.yeliyang.lxhwallpaper.domain.WallpaperTarget
 import cn.yeliyang.lxhwallpaper.wallpaper.KeepAliveHelper
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
@@ -49,8 +51,49 @@ class SettingsBottomSheet : BottomSheetDialogFragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        val app = requireContext().applicationContext as LxhApp
+        val ctx = requireContext()
+        val app = ctx.applicationContext as LxhApp
         val profile = KeepAliveHelper.currentProfile()
+        val palette = (activity as? MainActivity)?.currentPalette()
+            ?: ThemeEngine.buildPalette(
+                ThemeEngine.DEFAULT_SEED,
+                ThemeEngine.resolveSchemeForMode(SchemeMode.AUTO),
+            )
+
+        // Apply unified frosted Liquid Glass sheet aesthetic (Day & Night)
+        binding.settingsSheetRoot.background = LiquidGlassViewHelper.buildSheetBackground(ctx, palette)
+        binding.settingsHandle.background = LiquidGlassViewHelper.buildPillBadge(ctx, palette.surfaceBorder)
+        binding.tvSettingsHeading.setTextColor(palette.ink)
+
+        binding.cardSyncGroup.background = LiquidGlassViewHelper.buildGlassSurface(
+            ctx,
+            palette,
+            cornerRadiusDp = 18f,
+            customBg = palette.bg,
+        )
+        binding.cardKeepAliveGroup.background = LiquidGlassViewHelper.buildGlassSurface(
+            ctx,
+            palette,
+            cornerRadiusDp = 18f,
+            customBg = palette.bg,
+        )
+
+        binding.tvTargetLabel.setTextColor(palette.inkSoft)
+        LiquidGlassViewHelper.styleSwitch(binding.swSettingsAuto, palette)
+        LiquidGlassViewHelper.styleSwitch(binding.swUseOriginal, palette)
+        LiquidGlassViewHelper.styleSwitch(binding.swWifiOnly, palette)
+        LiquidGlassViewHelper.styleRadio(binding.rbSettingsBoth, palette)
+        LiquidGlassViewHelper.styleRadio(binding.rbSettingsLock, palette)
+        LiquidGlassViewHelper.styleRadio(binding.rbSettingsHome, palette)
+
+        binding.tvKeepAliveHeading.setTextColor(palette.ink)
+        binding.tvKeepAliveStatus.setTextColor(palette.inkSoft)
+        LiquidGlassViewHelper.applyLiquidButton(binding.btnSettingsNotif, palette, accent = false)
+        LiquidGlassViewHelper.applyLiquidButton(binding.btnSettingsBattery, palette, accent = false)
+        LiquidGlassViewHelper.applyLiquidButton(binding.btnSettingsAutostart, palette, accent = false)
+
+        binding.tvAbout.setTextColor(palette.inkFaint)
+        LiquidGlassViewHelper.applyLiquidButton(binding.btnSettingsSite, palette, accent = false)
 
         lifecycleScope.launch {
             val s = app.prefs.current()
@@ -98,7 +141,6 @@ class SettingsBottomSheet : BottomSheetDialogFragment() {
         }
 
         binding.btnSettingsNotif.setOnClickListener {
-            val ctx = requireContext()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             } else {
@@ -108,15 +150,15 @@ class SettingsBottomSheet : BottomSheetDialogFragment() {
         }
         binding.btnSettingsBattery.setOnClickListener {
             runCatching {
-                startActivity(KeepAliveHelper.createBatteryWhitelistIntent(requireContext()))
+                startActivity(KeepAliveHelper.createBatteryWhitelistIntent(ctx))
             }.onFailure {
-                startActivity(KeepAliveHelper.createAppDetailsIntent(requireContext()))
+                startActivity(KeepAliveHelper.createAppDetailsIntent(ctx))
             }
         }
         binding.btnSettingsAutostart.visibility = if (profile.requiresOemAutostartStep) View.VISIBLE else View.GONE
         binding.btnSettingsAutostart.setOnClickListener {
             lifecycleScope.launch { app.prefs.markOemAutostartVisited() }
-            KeepAliveHelper.launchOemAutostartSettings(requireContext())
+            KeepAliveHelper.launchOemAutostartSettings(ctx)
         }
 
         val certInfo = if (BuildConfig.SIGNING_CERT_SHA256.isNotBlank()) {

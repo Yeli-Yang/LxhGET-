@@ -1,175 +1,205 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@color/surface">
+    android:background="@android:color/transparent">
 
     <LinearLayout
+        android:id="@+id/settingsSheetRoot"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="20dp">
+        android:paddingHorizontal="20dp"
+        android:paddingTop="10dp"
+        android:paddingBottom="26dp">
+
+        <View
+            android:id="@+id/settingsHandle"
+            android:layout_width="40dp"
+            android:layout_height="4dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginBottom="16dp" />
 
         <TextView
+            android:id="@+id/tvSettingsHeading"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:fontFamily="serif"
+            android:letterSpacing="0.04"
             android:text="设置与后台保活"
             android:textColor="@color/ink"
-            android:textSize="20sp"
+            android:textSize="21sp"
             android:textStyle="bold" />
 
-        <com.google.android.material.materialswitch.MaterialSwitch
-            android:id="@+id/swSettingsAuto"
+        <!-- Sync preference glass group -->
+        <LinearLayout
+            android:id="@+id/cardSyncGroup"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/swSettingsAuto"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="节气自动换壁纸"
+                android:textColor="@color/ink" />
+
+            <TextView
+                android:id="@+id/tvTargetLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="壁纸生效范围"
+                android:textColor="@color/ink_muted"
+                android:textSize="12sp" />
+
+            <RadioGroup
+                android:id="@+id/rgSettingsTarget"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:orientation="horizontal">
+
+                <RadioButton
+                    android:id="@+id/rbSettingsBoth"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/target_both"
+                    android:textColor="@color/ink"
+                    android:textSize="13sp" />
+
+                <RadioButton
+                    android:id="@+id/rbSettingsLock"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/target_lock"
+                    android:textColor="@color/ink"
+                    android:textSize="13sp" />
+
+                <RadioButton
+                    android:id="@+id/rbSettingsHome"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/target_home"
+                    android:textColor="@color/ink"
+                    android:textSize="13sp" />
+            </RadioGroup>
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/swUseOriginal"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="壁纸使用官方原图（更清晰，较费流量）"
+                android:textColor="@color/ink" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/swWifiOnly"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="仅在 Wi-Fi 下后台自动更新"
+                android:textColor="@color/ink" />
+        </LinearLayout>
+
+        <!-- Keep-alive glass group -->
+        <LinearLayout
+            android:id="@+id/cardKeepAliveGroup"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
-            android:text="节气自动换壁纸"
-            android:textColor="@color/ink" />
+            android:orientation="vertical"
+            android:padding="16dp">
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:text="壁纸生效范围"
-            android:textColor="@color/ink_muted"
-            android:textSize="13sp" />
-
-        <RadioGroup
-            android:id="@+id/rgSettingsTarget"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal">
-
-            <RadioButton
-                android:id="@+id/rbSettingsBoth"
-                android:layout_width="0dp"
+            <TextView
+                android:id="@+id/tvKeepAliveHeading"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="@string/target_both"
+                android:text="权限与后台保活状态"
                 android:textColor="@color/ink"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvKeepAliveStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:lineSpacingMultiplier="1.3"
+                android:textColor="@color/ink_muted"
                 android:textSize="13sp" />
 
-            <RadioButton
-                android:id="@+id/rbSettingsLock"
-                android:layout_width="0dp"
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="@string/target_lock"
-                android:textColor="@color/ink"
-                android:textSize="13sp" />
+                android:layout_marginTop="12dp"
+                android:orientation="horizontal">
 
-            <RadioButton
-                android:id="@+id/rbSettingsHome"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="@string/target_home"
-                android:textColor="@color/ink"
-                android:textSize="13sp" />
-        </RadioGroup>
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSettingsNotif"
+                    android:layout_width="0dp"
+                    android:layout_height="38dp"
+                    android:layout_weight="1"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="8dp"
+                    android:text="通知权限"
+                    android:textSize="12sp" />
 
-        <com.google.android.material.materialswitch.MaterialSwitch
-            android:id="@+id/swUseOriginal"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="壁纸使用官方原图（更清晰，较费流量）"
-            android:textColor="@color/ink" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSettingsBattery"
+                    android:layout_width="0dp"
+                    android:layout_height="38dp"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="8dp"
+                    android:text="电池白名单"
+                    android:textSize="12sp" />
 
-        <com.google.android.material.materialswitch.MaterialSwitch
-            android:id="@+id/swWifiOnly"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="仅在 Wi-Fi 下后台自动更新"
-            android:textColor="@color/ink" />
-
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginVertical="16dp"
-            android:background="@color/line" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="权限与后台保活状态"
-            android:textColor="@color/ink"
-            android:textSize="15sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/tvKeepAliveStatus"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:textColor="@color/ink_muted"
-            android:textSize="13sp" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:orientation="horizontal">
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnSettingsNotif"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="0dp"
-                android:layout_height="38dp"
-                android:layout_weight="1"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:text="通知权限"
-                android:textSize="12sp" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnSettingsBattery"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="0dp"
-                android:layout_height="38dp"
-                android:layout_marginStart="8dp"
-                android:layout_weight="1"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:text="电池白名单"
-                android:textSize="12sp" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnSettingsAutostart"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="0dp"
-                android:layout_height="38dp"
-                android:layout_marginStart="8dp"
-                android:layout_weight="1"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:text="自启动设置"
-                android:textSize="12sp" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSettingsAutostart"
+                    android:layout_width="0dp"
+                    android:layout_height="38dp"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="8dp"
+                    android:text="自启动设置"
+                    android:textSize="12sp" />
+            </LinearLayout>
         </LinearLayout>
-
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginVertical="16dp"
-            android:background="@color/line" />
 
         <TextView
             android:id="@+id/tvAbout"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:lineSpacingMultiplier="1.3"
+            android:paddingHorizontal="4dp"
             android:textColor="@color/ink_muted"
-            android:textSize="12sp" />
+            android:textSize="11sp" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnSettingsSite"
-            style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
+            android:layout_height="40dp"
+            android:layout_marginTop="12dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:paddingHorizontal="18dp"
             android:text="@string/open_site"
-            android:textColor="@color/jade_deep" />
+            android:textSize="13sp" />
     </LinearLayout>
 </ScrollView>
