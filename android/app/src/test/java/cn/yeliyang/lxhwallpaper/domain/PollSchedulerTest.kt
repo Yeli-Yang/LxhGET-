@@ -124,4 +124,14 @@ class PollSchedulerTest {
         val clamped = PollScheduler.computeNextDelayMinutes(now, active, "2026-12-22", aggressivePoll, 0.0, cst)
         assertEquals(30L, clamped)
     }
+
+    @Test
+    fun transientRetryBudgetCapsRetriesSoChainRearmsInsteadOfDying() {
+        assertTrue(PollScheduler.shouldRetryTransientFailure(0))
+        assertTrue(PollScheduler.shouldRetryTransientFailure(1))
+        assertTrue(PollScheduler.shouldRetryTransientFailure(2))
+        assertEquals(false, PollScheduler.shouldRetryTransientFailure(PollScheduler.MAX_TRANSIENT_RETRIES))
+        assertEquals(false, PollScheduler.shouldRetryTransientFailure(PollScheduler.MAX_TRANSIENT_RETRIES + 2))
+        assertEquals(24L, PollScheduler.WATCHDOG_PERIOD_HOURS)
+    }
 }

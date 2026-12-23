@@ -91,6 +91,7 @@ class SettingsBottomSheet : BottomSheetDialogFragment() {
         binding.tvKeepAliveStatus.setTextColor(palette.inkSoft)
         binding.btnSettingsNotif.applyLiquidStyle(palette, accent = false)
         binding.btnSettingsBattery.applyLiquidStyle(palette, accent = false)
+        binding.btnSettingsHibernation.applyLiquidStyle(palette, accent = false)
         binding.btnSettingsAutostart.applyLiquidStyle(palette, accent = false)
 
         binding.tvAbout.setTextColor(palette.inkFaint)
@@ -156,7 +157,18 @@ class SettingsBottomSheet : BottomSheetDialogFragment() {
                 startActivity(KeepAliveHelper.createAppDetailsIntent(ctx))
             }
         }
-        binding.btnSettingsAutostart.visibility = if (profile.requiresOemAutostartStep) View.VISIBLE else View.GONE
+        val showHibernation = KeepAliveHelper.supportsAppHibernationCheck()
+        val showAutostart = profile.requiresOemAutostartStep
+        binding.rowSettingsExtraKeepAlive.visibility =
+            if (showHibernation || showAutostart) View.VISIBLE else View.GONE
+        binding.btnSettingsHibernation.visibility = if (showHibernation) View.VISIBLE else View.GONE
+        binding.btnSettingsHibernation.setOnClickListener {
+            KeepAliveHelper.launchUnusedAppRestrictionsSettings(ctx)
+        }
+        binding.btnSettingsAutostart.visibility = if (showAutostart) View.VISIBLE else View.GONE
+        if (!showHibernation) {
+            (binding.btnSettingsAutostart.layoutParams as? ViewGroup.MarginLayoutParams)?.marginStart = 0
+        }
         binding.btnSettingsAutostart.setOnClickListener {
             lifecycleScope.launch { app.prefs.markOemAutostartVisited() }
             KeepAliveHelper.launchOemAutostartSettings(ctx)
@@ -196,6 +208,10 @@ class SettingsBottomSheet : BottomSheetDialogFragment() {
             "通知权限：${if (notifOk) "已开启" else "未开启"}",
             "电池白名单：${if (batteryOk) "已加入" else "未加入"}",
         )
+        if (KeepAliveHelper.supportsAppHibernationCheck()) {
+            val hibernationOk = KeepAliveHelper.isAppHibernationExempt(ctx)
+            parts.add("防长期休眠：${if (hibernationOk) "已关闭休眠" else "未豁免（建议关闭）"}")
+        }
         if (profile.requiresOemAutostartStep) {
             parts.add("${profile.vendorLabel}：${profile.guidanceText}")
         }

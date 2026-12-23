@@ -18,6 +18,7 @@ import cn.yeliyang.lxhwallpaper.domain.SyncDecision
 import cn.yeliyang.lxhwallpaper.ui.MainActivity
 import cn.yeliyang.lxhwallpaper.wallpaper.KeepAliveHelper
 import cn.yeliyang.lxhwallpaper.wallpaper.WallpaperApplyResult
+import kotlinx.coroutines.CancellationException
 import java.time.Instant
 
 class SyncWorker(
@@ -34,21 +35,45 @@ class SyncWorker(
             return Result.success()
         }
 
+        return try {
+            runSyncAttempt(app, settings)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            app.prefs.setSyncStatus(
+                LastSyncStatus.OFFLINE,
+                "后台同步遇到临时异常，将在稍后自动重试：${t.javaClass.simpleName}",
+            )
+            retryOrRearm(app, settings.wifiOnly)
+        }
+    }
+
+    private suspend fun runSyncAttempt(
+        app: LxhApp,
+        settings: cn.yeliyang.lxhwallpaper.data.UserSettings,
+    ): Result {
+        val target = settings.target ?: return Result.success()
         val fetchRes = app.manifestRepository.fetchManifest()
         when (fetchRes) {
             is ManifestFetchResult.Blocked -> {
                 app.prefs.setSyncStatus(LastSyncStatus.BLOCKED, fetchRes.reason)
-                app.syncTrigger.scheduleNextFromWorker(delayMinutes = 120L, wifiOnly = settings.wifiOnly)
+                app.syncTrigger.scheduleNextFromWorker(
+                    delayMinutes = PollScheduler.FALLBACK_REARM_DELAY_MINUTES,
+                    wifiOnly = settings.wifiOnly,
+                )
                 return Result.success()
             }
             is ManifestFetchResult.InvalidPayload -> {
                 app.prefs.setSyncStatus(LastSyncStatus.BLOCKED, fetchRes.reason)
-                app.syncTrigger.scheduleNextFromWorker(delayMinutes = 120L, wifiOnly = settings.wifiOnly)
+                app.syncTrigger.scheduleNextFromWorker(
+                    delayMinutes = PollScheduler.FALLBACK_REARM_DELAY_MINUTES,
+                    wifiOnly = settings.wifiOnly,
+                )
                 return Result.success()
             }
             is ManifestFetchResult.NetworkError -> {
                 app.prefs.setSyncStatus(LastSyncStatus.OFFLINE, fetchRes.reason)
-                return Result.retry()
+                return retryOrRearm(app, settings.wifiOnly)
             }
             is ManifestFetchResult.Success -> {
                 val manifest = fetchRes.manifest
@@ -73,7 +98,7 @@ class SyncWorker(
                                         val applyRes = app.wallpaperApplier.apply(
                                             verifiedImageFile = dlRes.file,
                                             subjectBox = latestIssue.subjectBox,
-                                            target = settings.target,
+                                            target = target,
                                         )
                                     ) {
                                         WallpaperApplyResult.Success -> {
@@ -87,20 +112,26 @@ class SyncWorker(
                                 }
                                 is ImageFetchResult.NetworkError -> {
                                     app.prefs.setSyncStatus(LastSyncStatus.OFFLINE, dlRes.reason)
-                                    return Result.retry()
+                                    return retryOrRearm(app, settings.wifiOnly)
                                 }
                                 is ImageFetchResult.InvalidContentType -> {
                                     app.prefs.setSyncStatus(LastSyncStatus.BLOCKED, "图片响应非图像类型（疑似防护页），已保留当前壁纸")
-                                    app.syncTrigger.scheduleNextFromWorker(delayMinutes = 120L, wifiOnly = settings.wifiOnly)
+                                    app.syncTrigger.scheduleNextFromWorker(
+                                        delayMinutes = PollScheduler.FALLBACK_REARM_DELAY_MINUTES,
+                                        wifiOnly = settings.wifiOnly,
+                                    )
                                     return Result.success()
                                 }
                                 is ImageFetchResult.HttpError -> {
                                     if (dlRes.code == 403 || dlRes.code == 429 || dlRes.code == 503) {
                                         app.prefs.setSyncStatus(LastSyncStatus.BLOCKED, "图片下载触发站点限流（HTTP ${dlRes.code}）")
-                                        app.syncTrigger.scheduleNextFromWorker(delayMinutes = 120L, wifiOnly = settings.wifiOnly)
+                                        app.syncTrigger.scheduleNextFromWorker(
+                                            delayMinutes = PollScheduler.FALLBACK_REARM_DELAY_MINUTES,
+                                            wifiOnly = settings.wifiOnly,
+                                        )
                                         return Result.success()
                                     }
-                                    return Result.retry()
+                                    return retryOrRearm(app, settings.wifiOnly)
                                 }
                                 is ImageFetchResult.ShaMismatch,
                                 is ImageFetchResult.SizeLimitExceeded,
@@ -113,7 +144,7 @@ class SyncWorker(
                     is SyncAction.Skip -> Unit
                 }
 
-                // Always re-arm next check safely from server-driven manifest policy
+                // Always re-arm next check safely from server-driven manifest policy + ensure daily watchdog
                 val jitter = app.prefs.ensureJitterSeed()
                 val updatedLatestDate = latestIssue?.date
                 val delayMin = PollScheduler.computeNextDelayMinutes(
@@ -126,6 +157,19 @@ class SyncWorker(
                 app.syncTrigger.scheduleNextFromWorker(delayMin, settings.wifiOnly)
                 return Result.success()
             }
+        }
+    }
+
+    private fun retryOrRearm(app: LxhApp, wifiOnly: Boolean): Result {
+        return if (PollScheduler.shouldRetryTransientFailure(runAttemptCount)) {
+            app.syncTrigger.ensureDailyWatchdog(wifiOnly, updateConstraints = false)
+            Result.retry()
+        } else {
+            app.syncTrigger.scheduleNextFromWorker(
+                delayMinutes = PollScheduler.FALLBACK_REARM_DELAY_MINUTES,
+                wifiOnly = wifiOnly,
+            )
+            Result.success()
         }
     }
 

@@ -195,6 +195,54 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
+        <!-- Row: Android 11+ App Hibernation / Unused App Restrictions exemption -->
+        <LinearLayout
+            android:id="@+id/rowHibernation"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="13dp"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tvHibernationTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="关闭长期未使用休眠"
+                    android:textColor="@color/ink"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvHibernationDesc"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="防止两三个月未点开 App 后，系统自动冻结同步并收回权限"
+                    android:textColor="@color/ink_muted"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <cn.yeliyang.lxhwallpaper.ui.LiquidGlassButton
+                android:id="@+id/btnGrantHibernation"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:layout_marginStart="10dp"
+                android:minWidth="0dp"
+                android:paddingHorizontal="14dp"
+                android:text="去关闭"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
         <!-- Row: OEM Autostart (only shown on Chinese ROMs) -->
         <LinearLayout
             android:id="@+id/rowOemAutostart"

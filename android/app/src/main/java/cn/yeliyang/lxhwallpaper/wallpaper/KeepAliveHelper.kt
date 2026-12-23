@@ -11,6 +11,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 
 data class OemKeepAliveProfile(
     val vendorLabel: String,
@@ -35,7 +36,7 @@ object KeepAliveHelper {
                 vendorLabel = "小米 / 澎湃 OS",
                 requiresOemAutostartStep = true,
                 showLockCarouselTip = true,
-                guidanceText = "建议开启「自启动」并关闭系统「锁屏画报」，防止后台被清或锁屏壁纸被画报接管。",
+                guidanceText = "建议开启「自启动」、将省电策略设为「无限制」，并关闭系统「锁屏画报」，防止后台被清或锁屏壁纸被画报接管。",
             )
             listOf("huawei", "honor").any { it in m } -> OemKeepAliveProfile(
                 vendorLabel = "华为 / 荣耀",
@@ -69,12 +70,47 @@ object KeepAliveHelper {
         batteryOptimizationIgnored: Boolean,
         requiresOemAutostart: Boolean,
         oemAutostartVisited: Boolean,
+        hibernationExempt: Boolean = true,
     ): KeepAliveChecklistSummary {
         var missing = 0
         if (!notificationsGranted) missing++
         if (!batteryOptimizationIgnored) missing++
+        if (!hibernationExempt) missing++
         if (requiresOemAutostart && !oemAutostartVisited) missing++
         return KeepAliveChecklistSummary(missingCount = missing, allReady = missing == 0)
+    }
+
+    /** Android 11 (API 30)+ introduces App Hibernation / Unused App Permission Auto-Revoke. */
+    fun supportsAppHibernationCheck(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
+        sdkInt >= Build.VERSION_CODES.R
+
+    /**
+     * Returns true if the OS will NOT hibernate this app or auto-revoke its permissions after months
+     * of not opening the UI (or on Android < 11 where App Hibernation does not exist).
+     */
+    fun isAppHibernationExempt(context: Context): Boolean {
+        if (!supportsAppHibernationCheck()) return true
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                context.packageManager.isAutoRevokeWhitelisted
+            } else {
+                true
+            }
+        }.getOrDefault(false)
+    }
+
+    fun launchUnusedAppRestrictionsSettings(context: Context) {
+        val opened = runCatching {
+            val intent = IntentCompat
+                .createManageUnusedAppRestrictionsIntent(context, context.packageName)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        }.isSuccess
+        if (!opened) {
+            runCatching {
+                context.startActivity(createAppDetailsIntent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }
     }
 
     fun isNotificationsGranted(context: Context): Boolean {

@@ -396,6 +396,7 @@ class MainActivity :
                 batteryOptimizationIgnored = KeepAliveHelper.isBatteryOptimizationIgnored(this@MainActivity),
                 requiresOemAutostart = profile.requiresOemAutostartStep,
                 oemAutostartVisited = s.oemAutostartVisited,
+                hibernationExempt = KeepAliveHelper.isAppHibernationExempt(this@MainActivity),
             )
             binding.settingsDot.visibility = if (s.autoUpdate && !summary.allReady) View.VISIBLE else View.GONE
         }

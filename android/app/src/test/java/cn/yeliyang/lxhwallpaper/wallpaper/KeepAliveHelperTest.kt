@@ -12,6 +12,7 @@ class KeepAliveHelperTest {
         val xiaomi = KeepAliveHelper.profileFor("Xiaomi", "Redmi")
         assertTrue(xiaomi.requiresOemAutostartStep)
         assertTrue(xiaomi.showLockCarouselTip)
+        assertTrue(xiaomi.guidanceText.contains("无限制"))
 
         val huawei = KeepAliveHelper.profileFor("HUAWEI", "HUAWEI")
         assertTrue(huawei.requiresOemAutostartStep)
@@ -47,9 +48,28 @@ class KeepAliveHelperTest {
             batteryOptimizationIgnored = true,
             requiresOemAutostart = false,
             oemAutostartVisited = false,
+            hibernationExempt = true,
         )
         assertEquals(0, ready.missingCount)
         assertTrue(ready.allReady)
+
+        val hibernating = KeepAliveHelper.summarizeChecklist(
+            notificationsGranted = true,
+            batteryOptimizationIgnored = true,
+            requiresOemAutostart = false,
+            oemAutostartVisited = false,
+            hibernationExempt = false,
+        )
+        assertEquals(1, hibernating.missingCount)
+        assertFalse(hibernating.allReady)
+    }
+
+    @Test
+    fun appHibernationCheckOnlyAppliesOnAndroid11AndAbove() {
+        assertFalse(KeepAliveHelper.supportsAppHibernationCheck(26))
+        assertFalse(KeepAliveHelper.supportsAppHibernationCheck(29))
+        assertTrue(KeepAliveHelper.supportsAppHibernationCheck(30))
+        assertTrue(KeepAliveHelper.supportsAppHibernationCheck(35))
     }
 
     @Test

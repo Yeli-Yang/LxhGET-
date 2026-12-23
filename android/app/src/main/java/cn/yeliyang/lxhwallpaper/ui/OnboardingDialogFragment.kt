@@ -126,6 +126,15 @@ class OnboardingDialogFragment : DialogFragment() {
         binding.tvBatteryTitle.setTextColor(palette.ink)
         binding.tvBatteryDesc.setTextColor(palette.inkSoft)
 
+        binding.rowHibernation.background = LiquidGlassViewHelper.buildGlassSurface(
+            ctx,
+            palette,
+            cornerRadiusDp = 16f,
+            customBg = palette.bg,
+        )
+        binding.tvHibernationTitle.setTextColor(palette.ink)
+        binding.tvHibernationDesc.setTextColor(palette.inkSoft)
+
         binding.rowOemAutostart.background = LiquidGlassViewHelper.buildGlassSurface(
             ctx,
             palette,
@@ -139,6 +148,7 @@ class OnboardingDialogFragment : DialogFragment() {
 
         binding.btnGrantNotif.applyLiquidStyle(palette, accent = false)
         binding.btnGrantBattery.applyLiquidStyle(palette, accent = false)
+        binding.btnGrantHibernation.applyLiquidStyle(palette, accent = false)
         binding.btnOpenOemAutostart.applyLiquidStyle(palette, accent = false)
         binding.btnFinishAndApply.applyLiquidStyle(palette, accent = true)
         binding.btnFinishSaveOnly.applyLiquidStyle(palette, accent = false)
@@ -162,6 +172,15 @@ class OnboardingDialogFragment : DialogFragment() {
             }.onFailure {
                 startActivity(KeepAliveHelper.createAppDetailsIntent(ctx))
             }
+        }
+
+        if (KeepAliveHelper.supportsAppHibernationCheck()) {
+            binding.rowHibernation.visibility = View.VISIBLE
+            binding.btnGrantHibernation.setOnClickListener {
+                KeepAliveHelper.launchUnusedAppRestrictionsSettings(ctx)
+            }
+        } else {
+            binding.rowHibernation.visibility = View.GONE
         }
 
         if (profile.requiresOemAutostartStep) {
@@ -197,6 +216,13 @@ class OnboardingDialogFragment : DialogFragment() {
         binding.btnGrantBattery.text = if (batteryOk) "已加入" else "一键加入"
         binding.btnGrantBattery.isEnabled = !batteryOk
         binding.btnGrantBattery.alpha = if (batteryOk) 0.55f else 1f
+
+        if (KeepAliveHelper.supportsAppHibernationCheck()) {
+            val hibernationOk = KeepAliveHelper.isAppHibernationExempt(ctx)
+            binding.btnGrantHibernation.text = if (hibernationOk) "已关闭" else "去关闭"
+            binding.btnGrantHibernation.isEnabled = !hibernationOk
+            binding.btnGrantHibernation.alpha = if (hibernationOk) 0.55f else 1f
+        }
 
         lifecycleScope.launch {
             val visited = app.prefs.current().oemAutostartVisited

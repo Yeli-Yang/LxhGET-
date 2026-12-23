@@ -147,7 +147,7 @@
                     android:layout_height="38dp"
                     android:layout_weight="1"
                     android:minWidth="0dp"
-                    android:paddingHorizontal="8dp"
+                    android:paddingHorizontal="10dp"
                     android:text="通知权限"
                     android:textSize="12sp"
                     android:textStyle="bold" />
@@ -159,8 +159,27 @@
                     android:layout_marginStart="8dp"
                     android:layout_weight="1"
                     android:minWidth="0dp"
-                    android:paddingHorizontal="8dp"
+                    android:paddingHorizontal="10dp"
                     android:text="电池白名单"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/rowSettingsExtraKeepAlive"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <cn.yeliyang.lxhwallpaper.ui.LiquidGlassButton
+                    android:id="@+id/btnSettingsHibernation"
+                    android:layout_width="0dp"
+                    android:layout_height="38dp"
+                    android:layout_weight="1"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="10dp"
+                    android:text="防长期休眠"
                     android:textSize="12sp"
                     android:textStyle="bold" />
 
@@ -171,7 +190,7 @@
                     android:layout_marginStart="8dp"
                     android:layout_weight="1"
                     android:minWidth="0dp"
-                    android:paddingHorizontal="8dp"
+                    android:paddingHorizontal="10dp"
                     android:text="自启动设置"
                     android:textSize="12sp"
                     android:textStyle="bold" />

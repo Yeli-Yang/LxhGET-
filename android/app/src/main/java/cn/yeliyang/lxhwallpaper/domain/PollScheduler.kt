@@ -13,6 +13,18 @@ import kotlin.math.roundToLong
 object PollScheduler {
 
     /**
+     * Cap WorkManager automatic retries before handing back to explicit delayed re-arm
+     * so prolonged offline periods or unexpected errors never terminate the sync chain.
+     */
+    const val MAX_TRANSIENT_RETRIES = 3
+    const val FALLBACK_REARM_DELAY_MINUTES = 120L
+    const val WATCHDOG_PERIOD_HOURS = 24L
+    const val WATCHDOG_FLEX_HOURS = 2L
+
+    fun shouldRetryTransientFailure(runAttemptCount: Int): Boolean =
+        runAttemptCount < MAX_TRANSIENT_RETRIES
+
+    /**
      * Computes delay in minutes until next background check strictly from server-driven manifest poll rules.
      * The app carries zero hardcoded solar-term tables.
      */
