@@ -1,0 +1,70 @@
+# LxhGET-
+
+免费、无广告、开源的《罗小黑战记》24 节气自动壁纸全栈工程——装好极简小工具，每逢官方发布新节气插画自动换上手机壁纸；同时保持彻底解耦与干净开源，**Fork 后只改 `config/project.config.json` 即可拿去追更任意画师或 IP**。
+
+> **版权声明**：本公开仓库**不包含任何官方插画、官方标识、签名证书或部署密钥**。所有节气插画版权均归《罗小黑战记》官方及原作者所有，本项目仅提供开源技术框架与免费非商业粉丝工具。
+
+---
+
+## 核心特性
+
+- **纯静态零后端抗压架构**：托管在 Cloudflare Workers Static Assets，静态请求免费不限次、零流量费、原子版本回滚；防护规则严格限定于子域名 `lxh.yeliyang.cn`，绝不连坐主站其他服务。
+- **原图构图不篡改 + 端侧主体框裁切**：服务端仅做等比缩放（`thumb` 640px WebP / `display` 长边 2560px JPEG / `orig` 无损原图），由 Hermes 标注画面 `subject_box` 主体框，Android 客户端按真机实际宽高（含 20:9、21:9、折叠屏、横屏平板）实时端侧裁切，Python 与 Kotlin 共享同一份跨语言黄金测试向量。
+- **克制透明的 Android 客户端（原生 Kotlin + Material 3，Release APK < 5 MB）**：
+  - 首次打开一步配齐：明确选择壁纸生效范围（锁屏+桌面 / 仅锁屏 / 仅桌面）并一次性完成通知、忽略电池优化白名单与国产 ROM 自启动引导，后续省心免折腾；
+  - 手动挑选往期旧图后自动锚定高水位，后台绝不覆盖回当前最新期，直到真正新一期节气发布才自动切新；关闭自动更新即彻底取消全部后台任务；
+  - 默认使用高清展示版省流量，设置内可选「使用官方原图」与「仅 Wi-Fi 自动更新」；
+  - 无 GMS/FCM 依赖，由服务端下发下一期窗口与轮询策略，国内网络 100% 稳定；内置防 Cloudflare HTML 质询拦截、流式 SHA-256 校验与 `BitmapRegionDecoder` 防黑屏防 OOM 保护。
+- **面向小红书与微信访问的粉丝网页**：内置浏览器下载拦截提示、近一年图库与原图直下、APK 签名证书 SHA-256 指纹校验与 iOS 快捷指令 4 步防覆盖指引。
+- **Hermes Agent 确定性 CLI (`lxh-tool`)**：`next`、`preview`（输出 5 机型本地锁屏质检图）、`register`（防重复图 + `--revise` 修正）、`remove`、`stage`（白名单拷贝 + 内容哈希路径 + 12 个月窗口裁剪）、`verify`（硬防泄漏与 25 MiB 限额校验）、`check-hygiene`。
+
+---
+
+## 仓库目录结构
+
+```text
+LxhGET-/
+├── config/project.config.json     # Fork 唯一需要修改的全局配置
+├── schema/                        # JSON Schema 与跨语言裁切黄金向量
+├── tools/lxh_tool/                # 给 Hermes 调用的跨平台 Python CLI
+├── web/                           # Vite + TypeScript 静态站 + Cloudflare Workers 配置
+├── android/                       # 原生 Kotlin Android 客户端（自动读取 project.config.json）
+├── ios/SHORTCUT_GUIDE.md          # iOS 快捷指令四步防覆盖指引与边界说明
+└── docs/
+    ├── HERMES_RUNBOOK.md          # Hermes 主编标准操作 SOP 与退出码契约
+    ├── CLOUDFLARE_SECURITY.md     # 严格限定子域名的 WAF / 限流 / 缓存配置
+    ├── RELEASE_SIGNING.md         # Android Release Keystore 签名与指纹公示
+    └── FORK_GUIDE.md              # 5 分钟 Fork 复刻给其他画师/IP 指南
+```
+
+---
+
+## Android 权限透明说明
+
+本应用坚持最小权限原则：**零存储权限**（Android 10+ 走 MediaStore 无权限保存，Android 8–9 走系统 SAF 另存为）、**零安装器权限**（更新仅跳转官网浏览器下载）、**零 Google Play Services / 统计 SDK**：
+
+| 权限 | 用途 |
+|---|---|
+| `INTERNET` / `ACCESS_NETWORK_STATE` | 拉取 `/v1/manifest.json` 与节气图片，检测 Wi-Fi 状态 |
+| `SET_WALLPAPER` | 设置锁屏/桌面壁纸 |
+| `POST_NOTIFICATIONS`（Android 13+ 可选） | 系统限制后台改锁屏时发送温和提醒，拒绝不影响核心功能 |
+| `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | 首次引导中由用户主动点击加入电池白名单，防止系统杀后台漏更 |
+| `RECEIVE_BOOT_COMPLETED` | 由 WorkManager 自动管理，重启手机后恢复定时调度 |
+
+---
+
+## 本地开发与验证
+
+```bash
+# 1. Python CLI 单测与仓库防泄漏自检
+python -m venv tools/.venv
+tools/.venv/bin/pip install -e "tools[dev]"     # Windows: tools\.venv\Scripts\pip.exe
+tools/.venv/bin/pytest tools/tests -v
+tools/.venv/bin/lxh-tool check-hygiene --repo .
+
+# 2. 网页测试与构建
+cd web && npm ci && npm test && npm run build && cd ..
+
+# 3. Android 单元测试、Lint 与编包
+cd android && ./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease
+```
