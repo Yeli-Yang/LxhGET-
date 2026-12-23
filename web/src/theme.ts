@@ -1,12 +1,23 @@
 export type ColorScheme = 'day' | 'night';
 export type SchemeMode = 'auto' | 'day' | 'night';
 
-export interface BeijingSunTimes {
+export interface GeoLocation {
+  lat: number;
+  lon: number;
+  label: string;
+  source: 'geolocation' | 'timezone' | 'fallback';
+}
+
+export interface SunTimes {
   sunriseMinutes: number;
   sunsetMinutes: number;
   sunriseText: string;
   sunsetText: string;
+  polarState: 'normal' | 'polar_day' | 'polar_night';
+  location: GeoLocation;
 }
+
+export type BeijingSunTimes = SunTimes;
 
 export interface PaletteSeed {
   ambientHue: number;
@@ -20,15 +31,110 @@ export const DEFAULT_PALETTE: PaletteSeed = {
   accentSat: 58,
 };
 
-const BEIJING_LAT_DEG = 39.9042;
-const BEIJING_LON_DEG = 116.4074;
+export const BEIJING_LOCATION: GeoLocation = {
+  lat: 39.9042,
+  lon: 116.4074,
+  label: '北京',
+  source: 'timezone',
+};
+
 const CST_OFFSET_MIN = 8 * 60;
-const CST_OFFSET_MS = CST_OFFSET_MIN * 60 * 1000;
 const MS_PER_DAY = 86_400_000;
 const DEG_TO_RAD = Math.PI / 180;
 const RAD_TO_DEG = 180 / Math.PI;
 const OFFICIAL_ZENITH_RAD = 90.833 * DEG_TO_RAD;
 const SCHEME_STORAGE_KEY = 'lxh_scheme_mode';
+const GEO_STORAGE_KEY = 'lxh_geo_coords';
+const GEO_CACHE_TTL_MS = 7 * MS_PER_DAY;
+
+/** Representative city coordinates for major IANA timezones (zero-permission instant fallback). */
+const TIMEZONE_COORDS: Readonly<Record<string, readonly [number, number, string]>> = {
+  // Greater China & East Asia
+  'Asia/Shanghai': [39.9042, 116.4074, '东八区'],
+  'Asia/Chongqing': [29.563, 106.5516, '重庆'],
+  'Asia/Harbin': [45.8038, 126.535, '哈尔滨'],
+  'Asia/Urumqi': [43.8256, 87.6168, '乌鲁木齐'],
+  'Asia/Hong_Kong': [22.3193, 114.1694, '香港'],
+  'Asia/Macau': [22.1987, 113.5439, '澳门'],
+  'Asia/Taipei': [25.033, 121.5654, '台北'],
+  'Asia/Tokyo': [35.6762, 139.6503, '东京'],
+  'Asia/Seoul': [37.5665, 126.978, '首尔'],
+  // Southeast, South & West Asia
+  'Asia/Singapore': [1.3521, 103.8198, '新加坡'],
+  'Asia/Kuala_Lumpur': [3.139, 101.6869, '吉隆坡'],
+  'Asia/Bangkok': [13.7563, 100.5018, '曼谷'],
+  'Asia/Ho_Chi_Minh': [10.8231, 106.6297, '胡志明市'],
+  'Asia/Saigon': [10.8231, 106.6297, '胡志明市'],
+  'Asia/Jakarta': [-6.2088, 106.8456, '雅加达'],
+  'Asia/Manila': [14.5995, 120.9842, '马尼拉'],
+  'Asia/Kolkata': [28.6139, 77.209, '新德里'],
+  'Asia/Calcutta': [28.6139, 77.209, '新德里'],
+  'Asia/Karachi': [24.8607, 67.0011, '卡拉奇'],
+  'Asia/Dubai': [25.2048, 55.2708, '迪拜'],
+  'Asia/Riyadh': [24.7136, 46.6753, '利雅得'],
+  'Asia/Jerusalem': [31.7683, 35.2137, '耶路撒冷'],
+  'Asia/Almaty': [43.222, 76.8512, '阿拉木图'],
+  // Europe
+  'Europe/London': [51.5074, -0.1278, '伦敦'],
+  'Europe/Dublin': [53.3498, -6.2603, '都柏林'],
+  'Europe/Lisbon': [38.7223, -9.1393, '里斯本'],
+  'Europe/Paris': [48.8566, 2.3522, '巴黎'],
+  'Europe/Berlin': [52.52, 13.405, '柏林'],
+  'Europe/Amsterdam': [52.3676, 4.9041, '阿姆斯特丹'],
+  'Europe/Brussels': [50.8503, 4.3517, '布鲁塞尔'],
+  'Europe/Zurich': [47.3769, 8.5417, '苏黎世'],
+  'Europe/Vienna': [48.2082, 16.3738, '维也纳'],
+  'Europe/Rome': [41.9028, 12.4964, '罗马'],
+  'Europe/Madrid': [40.4168, -3.7038, '马德里'],
+  'Europe/Stockholm': [59.3293, 18.0686, '斯德哥尔摩'],
+  'Europe/Oslo': [59.9139, 10.7522, '奥斯陆'],
+  'Europe/Copenhagen': [55.6761, 12.5683, '哥本哈根'],
+  'Europe/Helsinki': [60.1699, 24.9384, '赫尔辛基'],
+  'Europe/Warsaw': [52.2297, 21.0122, '华沙'],
+  'Europe/Prague': [50.0755, 14.4378, '布拉格'],
+  'Europe/Athens': [37.9838, 23.7275, '雅典'],
+  'Europe/Istanbul': [41.0082, 28.9784, '伊斯坦布尔'],
+  'Europe/Moscow': [55.7558, 37.6173, '莫斯科'],
+  'Europe/Kyiv': [50.4501, 30.5234, '基辅'],
+  // Americas
+  'America/New_York': [40.7128, -74.006, '纽约'],
+  'America/Toronto': [43.6532, -79.3832, '多伦多'],
+  'America/Detroit': [42.3314, -83.0458, '底特律'],
+  'America/Chicago': [41.8781, -87.6298, '芝加哥'],
+  'America/Mexico_City': [19.4326, -99.1332, '墨西哥城'],
+  'America/Denver': [39.7392, -104.9903, '丹佛'],
+  'America/Phoenix': [33.4484, -112.074, '凤凰城'],
+  'America/Los_Angeles': [34.0522, -118.2437, '洛杉矶'],
+  'America/Vancouver': [49.2827, -123.1207, '温哥华'],
+  'America/Anchorage': [61.2181, -149.9003, '安克雷奇'],
+  'Pacific/Honolulu': [21.3069, -157.8583, '檀香山'],
+  'America/Sao_Paulo': [-23.5505, -46.6333, '圣保罗'],
+  'America/Argentina/Buenos_Aires': [-34.6037, -58.3816, '布宜诺斯艾利斯'],
+  'America/Santiago': [-33.4489, -70.6693, '圣地亚哥'],
+  'America/Bogota': [4.711, -74.0721, '波哥大'],
+  'America/Lima': [-12.0464, -77.0428, '利马'],
+  // Oceania & Africa
+  'Australia/Sydney': [-33.8688, 151.2093, '悉尼'],
+  'Australia/Melbourne': [-37.8136, 144.9631, '墨尔本'],
+  'Australia/Brisbane': [-27.4698, 153.0251, '布里斯班'],
+  'Australia/Adelaide': [-34.9285, 138.6007, '阿德莱德'],
+  'Australia/Perth': [-31.9505, 115.8605, '珀斯'],
+  'Pacific/Auckland': [-36.8485, 174.7633, '奥克兰'],
+  'Africa/Cairo': [30.0444, 31.2357, '开罗'],
+  'Africa/Johannesburg': [-26.2041, 28.0473, '约翰内斯堡'],
+  'Africa/Lagos': [6.5244, 3.3792, '拉各斯'],
+  'Africa/Nairobi': [-1.2921, 36.8219, '内罗毕'],
+};
+
+const SOUTHERN_TZ_PREFIXES = [
+  'Australia/',
+  'Antarctica/',
+  'Pacific/Auckland',
+  'America/Argentina',
+  'America/Santiago',
+  'America/Sao_Paulo',
+  'Africa/Johannesburg',
+];
 
 const paletteCache = new Map<string, PaletteSeed>();
 
@@ -39,18 +145,104 @@ export function formatMinutesHHMM(totalMinutes: number): string {
   return `${hh}:${mm}`;
 }
 
+export function resolveGeoLocationForTimezone(
+  timeZone: string | undefined,
+  utcOffsetMinutes: number,
+): GeoLocation {
+  if (timeZone && timeZone in TIMEZONE_COORDS) {
+    const [lat, lon, label] = TIMEZONE_COORDS[timeZone];
+    return { lat, lon, label, source: 'timezone' };
+  }
+
+  const rawLon = (utcOffsetMinutes / 60) * 15;
+  const lon = ((((rawLon + 180) % 360) + 360) % 360) - 180;
+  const isSouth = Boolean(timeZone && SOUTHERN_TZ_PREFIXES.some((p) => timeZone.startsWith(p)));
+  return {
+    lat: isSouth ? -30 : 35,
+    lon: Math.round(lon * 10) / 10,
+    label: '当地时区',
+    source: 'fallback',
+  };
+}
+
+export function loadCachedGeoLocation(nowMs: number = Date.now()): GeoLocation | null {
+  try {
+    const raw = window.localStorage.getItem(GEO_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { lat?: unknown; lon?: unknown; savedAt?: unknown };
+    if (
+      typeof parsed.lat === 'number' &&
+      typeof parsed.lon === 'number' &&
+      typeof parsed.savedAt === 'number' &&
+      Math.abs(parsed.lat) <= 90 &&
+      Math.abs(parsed.lon) <= 180 &&
+      nowMs - parsed.savedAt <= GEO_CACHE_TTL_MS
+    ) {
+      return {
+        lat: parsed.lat,
+        lon: parsed.lon,
+        label: '当地',
+        source: 'geolocation',
+      };
+    }
+  } catch {
+    // Ignore invalid/blocked storage
+  }
+  return null;
+}
+
+export function saveCachedGeoLocation(lat: number, lon: number, nowMs: number = Date.now()): GeoLocation {
+  // Round to 0.1 deg (~11 km) for privacy while keeping sunrise/sunset within ~30 seconds
+  const roundedLat = Math.round(Math.max(-90, Math.min(90, lat)) * 10) / 10;
+  const roundedLon = Math.round(Math.max(-180, Math.min(180, lon)) * 10) / 10;
+  try {
+    window.localStorage.setItem(
+      GEO_STORAGE_KEY,
+      JSON.stringify({ lat: roundedLat, lon: roundedLon, savedAt: nowMs }),
+    );
+  } catch {
+    // Ignore storage errors
+  }
+  return {
+    lat: roundedLat,
+    lon: roundedLon,
+    label: '当地',
+    source: 'geolocation',
+  };
+}
+
+export function resolveLocalGeoLocation(now: Date = new Date()): GeoLocation {
+  if (typeof window !== 'undefined') {
+    const cached = loadCachedGeoLocation(now.getTime());
+    if (cached) return cached;
+  }
+
+  let tz: string | undefined;
+  try {
+    tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  } catch {
+    tz = undefined;
+  }
+  return resolveGeoLocationForTimezone(tz, -now.getTimezoneOffset());
+}
+
 /**
- * Computes Beijing (39.9042°N, 116.4074°E, UTC+8) astronomical sunrise & sunset
+ * Computes astronomical sunrise & sunset for any geographic location & timezone offset
  * using NOAA solar position equations (official zenith 90.833°, ~1 min accuracy).
  */
-export function getBeijingSunTimes(now: Date = new Date()): BeijingSunTimes {
-  const cst = new Date(now.getTime() + CST_OFFSET_MS);
-  const year = cst.getUTCFullYear();
-  const month = cst.getUTCMonth() + 1;
-  const day = cst.getUTCDate();
+export function getSunTimesForLocation(
+  location: GeoLocation,
+  now: Date = new Date(),
+  utcOffsetMinutes?: number,
+): SunTimes {
+  const offsetMin = utcOffsetMinutes ?? -now.getTimezoneOffset();
+  const local = new Date(now.getTime() + offsetMin * 60_000);
+  const year = local.getUTCFullYear();
+  const month = local.getUTCMonth() + 1;
+  const day = local.getUTCDate();
 
-  // Beijing local noon (12:00 UTC+8 = 04:00 UTC)
-  const noonUtcMs = Date.UTC(year, month - 1, day, 4, 0, 0);
+  // Local standard noon expressed in UTC milliseconds
+  const noonUtcMs = Date.UTC(year, month - 1, day, 12, 0, 0) - offsetMin * 60_000;
   const jd = noonUtcMs / MS_PER_DAY + 2440587.5;
   const jc = (jd - 2451545) / 36525;
 
@@ -84,13 +276,36 @@ export function getBeijingSunTimes(now: Date = new Date()): BeijingSunTimes {
       0.5 * y * y * Math.sin(4 * l0Rad) -
       1.25 * e * e * Math.sin(2 * mRad));
 
-  const latRad = BEIJING_LAT_DEG * DEG_TO_RAD;
+  // Clamp latitude slightly away from ±90° to avoid tan(±90°) singularity
+  const clampedLat = Math.max(-89.9, Math.min(89.9, location.lat));
+  const latRad = clampedLat * DEG_TO_RAD;
   const cosHa =
     Math.cos(OFFICIAL_ZENITH_RAD) / (Math.cos(latRad) * Math.cos(declRad)) -
     Math.tan(latRad) * Math.tan(declRad);
-  const haDeg = Math.acos(Math.max(-1, Math.min(1, cosHa))) * RAD_TO_DEG;
 
-  const solarNoonMin = 720 - 4 * BEIJING_LON_DEG - eqTimeMin + CST_OFFSET_MIN;
+  if (cosHa < -1) {
+    return {
+      sunriseMinutes: 0,
+      sunsetMinutes: 1440,
+      sunriseText: '00:00',
+      sunsetText: '24:00',
+      polarState: 'polar_day',
+      location,
+    };
+  }
+  if (cosHa > 1) {
+    return {
+      sunriseMinutes: 720,
+      sunsetMinutes: 720,
+      sunriseText: '--:--',
+      sunsetText: '--:--',
+      polarState: 'polar_night',
+      location,
+    };
+  }
+
+  const haDeg = Math.acos(cosHa) * RAD_TO_DEG;
+  const solarNoonMin = 720 - 4 * location.lon - eqTimeMin + offsetMin;
   const sunriseMinutes = solarNoonMin - 4 * haDeg;
   const sunsetMinutes = solarNoonMin + 4 * haDeg;
 
@@ -99,19 +314,94 @@ export function getBeijingSunTimes(now: Date = new Date()): BeijingSunTimes {
     sunsetMinutes,
     sunriseText: formatMinutesHHMM(sunriseMinutes),
     sunsetText: formatMinutesHHMM(sunsetMinutes),
+    polarState: 'normal',
+    location,
   };
 }
 
-/** Automatically selects light palette between Beijing sunrise and sunset, dark palette outside. */
-export function resolveAutoScheme(now: Date = new Date()): ColorScheme {
-  const cst = new Date(now.getTime() + CST_OFFSET_MS);
-  const cstMinutes = cst.getUTCHours() * 60 + cst.getUTCMinutes() + cst.getUTCSeconds() / 60;
-  const { sunriseMinutes, sunsetMinutes } = getBeijingSunTimes(now);
-  return cstMinutes >= sunriseMinutes && cstMinutes < sunsetMinutes ? 'day' : 'night';
+export function getBeijingSunTimes(now: Date = new Date()): SunTimes {
+  return getSunTimesForLocation(BEIJING_LOCATION, now, CST_OFFSET_MIN);
 }
 
-export function resolveSchemeForMode(mode: SchemeMode, now: Date = new Date()): ColorScheme {
-  return mode === 'auto' ? resolveAutoScheme(now) : mode;
+export function getLocalSunTimes(now: Date = new Date()): SunTimes {
+  return getSunTimesForLocation(resolveLocalGeoLocation(now), now);
+}
+
+/** Automatically selects light palette between local sunrise and sunset, dark palette outside. */
+export function resolveAutoScheme(
+  now: Date = new Date(),
+  location?: GeoLocation,
+  utcOffsetMinutes?: number,
+): ColorScheme {
+  const loc = location ?? resolveLocalGeoLocation(now);
+  const offsetMin = utcOffsetMinutes ?? -now.getTimezoneOffset();
+  const sun = getSunTimesForLocation(loc, now, offsetMin);
+  if (sun.polarState === 'polar_day') return 'day';
+  if (sun.polarState === 'polar_night') return 'night';
+
+  const local = new Date(now.getTime() + offsetMin * 60_000);
+  const localMinutes = local.getUTCHours() * 60 + local.getUTCMinutes() + local.getUTCSeconds() / 60;
+  const inDay =
+    (localMinutes >= sun.sunriseMinutes && localMinutes < sun.sunsetMinutes) ||
+    (sun.sunsetMinutes > 1440 && localMinutes + 1440 < sun.sunsetMinutes) ||
+    (sun.sunriseMinutes < 0 && localMinutes - 1440 >= sun.sunriseMinutes);
+  return inDay ? 'day' : 'night';
+}
+
+export function resolveSchemeForMode(
+  mode: SchemeMode,
+  now: Date = new Date(),
+  location?: GeoLocation,
+  utcOffsetMinutes?: number,
+): ColorScheme {
+  return mode === 'auto' ? resolveAutoScheme(now, location, utcOffsetMinutes) : mode;
+}
+
+/** Silently refreshes coarse coordinates ONLY if browser geolocation was already granted (zero prompt). */
+export function refreshGeoSilentlyIfGranted(onUpdate: (loc: GeoLocation) => void): void {
+  if (typeof navigator === 'undefined' || !navigator.geolocation || !navigator.permissions?.query) {
+    return;
+  }
+  navigator.permissions
+    .query({ name: 'geolocation' })
+    .then((status) => {
+      if (status.state !== 'granted') return;
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const saved = saveCachedGeoLocation(pos.coords.latitude, pos.coords.longitude);
+          onUpdate(saved);
+        },
+        () => {
+          // Silently keep timezone estimation
+        },
+        { enableHighAccuracy: false, maximumAge: 6 * 3600 * 1000, timeout: 5000 },
+      );
+    })
+    .catch(() => {
+      // Permissions API unavailable or blocked; silently ignore
+    });
+}
+
+/** Opt-in coarse geolocation request (called only on explicit second click of active A mode). */
+export function requestCoarseGeoLocation(
+  onUpdate: (loc: GeoLocation) => void,
+  onDone?: () => void,
+): void {
+  if (typeof navigator === 'undefined' || !navigator.geolocation) {
+    onDone?.();
+    return;
+  }
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      const saved = saveCachedGeoLocation(pos.coords.latitude, pos.coords.longitude);
+      onUpdate(saved);
+      onDone?.();
+    },
+    () => {
+      onDone?.();
+    },
+    { enableHighAccuracy: false, maximumAge: 6 * 3600 * 1000, timeout: 8000 },
+  );
 }
 
 export function loadSavedSchemeMode(): SchemeMode {

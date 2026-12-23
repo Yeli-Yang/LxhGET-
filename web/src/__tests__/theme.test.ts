@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BEIJING_LOCATION,
   buildThemeTokens,
   extractHueAccentFromRgba,
   formatMinutesHHMM,
   getBeijingSunTimes,
+  getSunTimesForLocation,
   resolveAutoScheme,
+  resolveGeoLocationForTimezone,
   resolveSchemeForMode,
 } from '../theme';
 
-describe('dynamic artwork theme and Beijing sunrise/sunset auto switching', () => {
-  it('computes accurate Beijing sunrise and sunset across all four seasons', () => {
+describe('dynamic artwork theme and local sunrise/sunset auto switching', () => {
+  it('computes accurate sunrise and sunset across Beijing four seasons', () => {
     const winter = getBeijingSunTimes(new Date('2026-12-22T12:00:00+08:00'));
     expect(winter.sunriseMinutes).toBeGreaterThanOrEqual(7 * 60 + 30);
     expect(winter.sunriseMinutes).toBeLessThanOrEqual(7 * 60 + 40);
@@ -35,25 +38,61 @@ describe('dynamic artwork theme and Beijing sunrise/sunset auto switching', () =
     expect(autumn.sunsetMinutes).toBeLessThanOrEqual(18 * 60 + 15);
   });
 
-  it('switches automatically using real Beijing sunrise/sunset rather than fixed 6-19 hours', () => {
-    // Winter (Dec 24): sunrise ~07:35, sunset ~16:54 CST
-    expect(resolveAutoScheme(new Date('2026-12-24T07:00:00+08:00'))).toBe('night');
-    expect(resolveAutoScheme(new Date('2026-12-24T07:45:00+08:00'))).toBe('day');
-    expect(resolveAutoScheme(new Date('2026-12-24T16:40:00+08:00'))).toBe('day');
-    expect(resolveAutoScheme(new Date('2026-12-24T17:10:00+08:00'))).toBe('night');
+  it('computes accurate local sunrise/sunset for global cities including southern hemisphere and polar extremes', () => {
+    // Tokyo (UTC+9) winter Dec 24: sunrise ~06:48, sunset ~16:33 JST
+    const tokyoLoc = resolveGeoLocationForTimezone('Asia/Tokyo', 540);
+    expect(tokyoLoc.source).toBe('timezone');
+    const tokyo = getSunTimesForLocation(tokyoLoc, new Date('2026-12-24T12:00:00+09:00'), 540);
+    expect(tokyo.sunriseMinutes).toBeGreaterThanOrEqual(6 * 60 + 43);
+    expect(tokyo.sunriseMinutes).toBeLessThanOrEqual(6 * 60 + 53);
+    expect(tokyo.sunsetMinutes).toBeGreaterThanOrEqual(16 * 60 + 28);
+    expect(tokyo.sunsetMinutes).toBeLessThanOrEqual(16 * 60 + 38);
 
-    // Summer (Jun 21): sunrise ~04:46, sunset ~19:46 CST
-    expect(resolveAutoScheme(new Date('2026-06-21T04:30:00+08:00'))).toBe('night');
-    expect(resolveAutoScheme(new Date('2026-06-21T05:00:00+08:00'))).toBe('day');
-    expect(resolveAutoScheme(new Date('2026-06-21T19:30:00+08:00'))).toBe('day');
-    expect(resolveAutoScheme(new Date('2026-06-21T20:00:00+08:00'))).toBe('night');
+    // New York (UTC-5) winter Dec 24: sunrise ~07:18, sunset ~16:33 EST
+    const nyLoc = resolveGeoLocationForTimezone('America/New_York', -300);
+    const ny = getSunTimesForLocation(nyLoc, new Date('2026-12-24T12:00:00-05:00'), -300);
+    expect(ny.sunriseMinutes).toBeGreaterThanOrEqual(7 * 60 + 13);
+    expect(ny.sunriseMinutes).toBeLessThanOrEqual(7 * 60 + 23);
+    expect(ny.sunsetMinutes).toBeGreaterThanOrEqual(16 * 60 + 28);
+    expect(ny.sunsetMinutes).toBeLessThanOrEqual(16 * 60 + 38);
+
+    // Sydney (UTC+11) Dec 24 is summer: sunrise ~05:41, sunset ~20:07 AEDT
+    const sydLoc = resolveGeoLocationForTimezone('Australia/Sydney', 660);
+    const syd = getSunTimesForLocation(sydLoc, new Date('2026-12-24T12:00:00+11:00'), 660);
+    expect(syd.sunriseMinutes).toBeGreaterThanOrEqual(5 * 60 + 35);
+    expect(syd.sunriseMinutes).toBeLessThanOrEqual(5 * 60 + 47);
+    expect(syd.sunsetMinutes).toBeGreaterThanOrEqual(20 * 60 + 1);
+    expect(syd.sunsetMinutes).toBeLessThanOrEqual(20 * 60 + 13);
+
+    // Unlisted timezone falls back cleanly to UTC meridian estimation
+    const unknownLoc = resolveGeoLocationForTimezone('Etc/Unknown_Test', -420);
+    expect(unknownLoc.source).toBe('fallback');
+    expect(unknownLoc.lon).toBeCloseTo(-105, 1);
+
+    // Arctic polar day & polar night (Longyearbyen 78.22°N)
+    const arctic = { lat: 78.22, lon: 15.63, label: '北极', source: 'geolocation' as const };
+    expect(resolveAutoScheme(new Date('2026-06-21T02:00:00+02:00'), arctic, 120)).toBe('day');
+    expect(resolveAutoScheme(new Date('2026-12-22T12:00:00+01:00'), arctic, 60)).toBe('night');
+  });
+
+  it('switches automatically using real local sunrise/sunset boundaries', () => {
+    // Beijing Winter (Dec 24): sunrise ~07:35, sunset ~16:54 CST
+    expect(resolveAutoScheme(new Date('2026-12-24T07:00:00+08:00'), BEIJING_LOCATION, 480)).toBe('night');
+    expect(resolveAutoScheme(new Date('2026-12-24T07:45:00+08:00'), BEIJING_LOCATION, 480)).toBe('day');
+    expect(resolveAutoScheme(new Date('2026-12-24T16:40:00+08:00'), BEIJING_LOCATION, 480)).toBe('day');
+    expect(resolveAutoScheme(new Date('2026-12-24T17:10:00+08:00'), BEIJING_LOCATION, 480)).toBe('night');
+
+    // Chengdu (30.57°N, 104.07°E, UTC+8) Dec 24: sunrise ~07:57, sunset ~18:04 CST
+    const chengdu = { lat: 30.57, lon: 104.07, label: '当地', source: 'geolocation' as const };
+    expect(resolveAutoScheme(new Date('2026-12-24T17:30:00+08:00'), chengdu, 480)).toBe('day');
+    expect(resolveAutoScheme(new Date('2026-12-24T18:20:00+08:00'), chengdu, 480)).toBe('night');
   });
 
   it('resolves explicit day/night overrides and auto mode consistently', () => {
     const winterEvening = new Date('2026-12-24T18:00:00+08:00');
-    expect(resolveSchemeForMode('auto', winterEvening)).toBe('night');
-    expect(resolveSchemeForMode('day', winterEvening)).toBe('day');
-    expect(resolveSchemeForMode('night', winterEvening)).toBe('night');
+    expect(resolveSchemeForMode('auto', winterEvening, BEIJING_LOCATION, 480)).toBe('night');
+    expect(resolveSchemeForMode('day', winterEvening, BEIJING_LOCATION, 480)).toBe('day');
+    expect(resolveSchemeForMode('night', winterEvening, BEIJING_LOCATION, 480)).toBe('night');
     expect(formatMinutesHHMM(7 * 60 + 35)).toBe('07:35');
     expect(formatMinutesHHMM(16 * 60 + 54)).toBe('16:54');
   });

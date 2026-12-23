@@ -8,9 +8,12 @@ import {
   ColorScheme,
   DEFAULT_PALETTE,
   extractPaletteFromImage,
-  getBeijingSunTimes,
+  getLocalSunTimes,
   loadSavedSchemeMode,
   PaletteSeed,
+  refreshGeoSilentlyIfGranted,
+  requestCoarseGeoLocation,
+  resolveLocalGeoLocation,
   resolveSchemeForMode,
   saveSchemeMode,
   SchemeMode,
@@ -102,6 +105,7 @@ export class AppShell {
   private scheme: ColorScheme;
   private palette: PaletteSeed = DEFAULT_PALETTE;
   private activeSlotIndex: number | null = null;
+  private geoPromptAttempted = false;
 
   constructor(
     private readonly root: HTMLElement,
@@ -114,16 +118,23 @@ export class AppShell {
     this.scheme = resolveSchemeForMode(this.schemeMode);
     applyTheme(this.palette, this.scheme);
     window.addEventListener('hashchange', () => this.render());
-    // Refresh automatic Beijing sunrise/sunset state every minute while tab stays open
-    window.setInterval(() => {
-      if (this.schemeMode !== 'auto') return;
+
+    // Silently refresh exact local coordinates only if user previously granted geolocation
+    refreshGeoSilentlyIfGranted(() => this.refreshAutoScheme());
+
+    // Refresh automatic local sunrise/sunset state every minute while tab stays open
+    window.setInterval(() => this.refreshAutoScheme(), 60_000);
+  }
+
+  private refreshAutoScheme(): void {
+    if (this.schemeMode === 'auto') {
       const next = resolveSchemeForMode('auto');
       if (next !== this.scheme) {
         this.scheme = next;
         applyTheme(this.palette, this.scheme);
       }
-      this.syncSchemeControl();
-    }, 60_000);
+    }
+    this.syncSchemeControl();
   }
 
   updateData(manifest: Manifest | null, errorMsg: string | null): void {
@@ -134,11 +145,18 @@ export class AppShell {
   }
 
   private setSchemeMode(mode: SchemeMode): void {
+    const alreadyAuto = this.schemeMode === 'auto' && mode === 'auto';
     this.schemeMode = mode;
     saveSchemeMode(mode);
     this.scheme = resolveSchemeForMode(mode);
     applyTheme(this.palette, this.scheme);
     this.syncSchemeControl();
+
+    // Optional zero-nag upgrade: clicking A a second time while already in Auto refines via coarse geolocation
+    if (alreadyAuto && !this.geoPromptAttempted && resolveLocalGeoLocation().source !== 'geolocation') {
+      this.geoPromptAttempted = true;
+      requestCoarseGeoLocation(() => this.refreshAutoScheme());
+    }
   }
 
   private buildSchemeControl(): HTMLElement {
@@ -183,8 +201,18 @@ export class AppShell {
     const idx = Math.max(0, SCHEME_MODES.indexOf(this.schemeMode));
     group.style.setProperty('--active-idx', String(idx));
 
-    const sun = getBeijingSunTimes();
-    const autoLabel = `自动 · 跟随北京日出 ${sun.sunriseText} / 日落 ${sun.sunsetText}`;
+    const sun = getLocalSunTimes();
+    const loc = sun.location;
+    let autoLabel: string;
+    if (sun.polarState === 'polar_day') {
+      autoLabel = `自动 · ${loc.label}极昼（日间）`;
+    } else if (sun.polarState === 'polar_night') {
+      autoLabel = `自动 · ${loc.label}极夜（夜间）`;
+    } else if (loc.source === 'geolocation') {
+      autoLabel = `自动 · ${loc.label}精准日出 ${sun.sunriseText} / 日落 ${sun.sunsetText}`;
+    } else {
+      autoLabel = `自动 · ${loc.label}日出 ${sun.sunriseText} / 日落 ${sun.sunsetText}（再点可精确定位）`;
+    }
 
     const buttons = group.querySelectorAll<HTMLButtonElement>('.scheme-opt');
     buttons.forEach((btn) => {
