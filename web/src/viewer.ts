@@ -38,10 +38,23 @@ export function openArtworkViewer(
 
   const img = document.createElement('img');
   img.className = 'zoom-img';
-  img.src = issue.display.url;
   img.alt = `${issue.title} 高清大图`;
   img.width = issue.display.w;
   img.height = issue.display.h;
+  // Show already-decoded source frame immediately so FLIP zoom never flashes empty before display loads
+  const instantSrc =
+    sourceImgEl && sourceImgEl.complete && sourceImgEl.naturalWidth > 0
+      ? sourceImgEl.currentSrc || sourceImgEl.src
+      : issue.display.url;
+  img.src = instantSrc;
+  if (instantSrc !== issue.display.url) {
+    const hiRes = new Image();
+    hiRes.decoding = 'async';
+    hiRes.onload = () => {
+      if (img.isConnected) img.src = issue.display.url;
+    };
+    hiRes.src = issue.display.url;
+  }
   stage.append(img);
 
   // Clean info bar: prominent title + original download CTA; muted secondary metadata

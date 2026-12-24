@@ -15,6 +15,38 @@ export function wrapIndex(index: number, length: number): number {
   return ((index % length) + length) % length;
 }
 
+/**
+ * Reconciles a fixed-size DOM card pool against the newly needed logical indices.
+ * Any logicalIndex still visible keeps its exact same DOM slot (zero <img> src overwrite,
+ * zero old-photo ghosting); only off-screen slots are recycled for newly entering far edges.
+ */
+export function reconcilePoolSlots(
+  currentLogical: ReadonlyArray<number | null>,
+  neededLogical: readonly number[],
+): number[] {
+  const neededSet = new Set(neededLogical);
+  const assigned = new Set<number>();
+  const result: Array<number | null> = new Array(neededLogical.length).fill(null);
+
+  for (let i = 0; i < result.length; i++) {
+    const cur = currentLogical[i];
+    if (cur !== null && cur !== undefined && neededSet.has(cur) && !assigned.has(cur)) {
+      result[i] = cur;
+      assigned.add(cur);
+    }
+  }
+
+  let missPtr = 0;
+  const missing = neededLogical.filter((idx) => !assigned.has(idx));
+  for (let i = 0; i < result.length; i++) {
+    if (result[i] === null) {
+      result[i] = missing[missPtr++];
+    }
+  }
+
+  return result as number[];
+}
+
 /** Apple Designing Fluid Interfaces exponential momentum projection. */
 export function projectMomentum(velocityPxPerSec: number, decelerationRate = 0.992): number {
   if (velocityPxPerSec === 0) return 0;
@@ -55,9 +87,9 @@ export interface CarouselHandle {
 }
 
 interface SlotView {
-  offset: number;
   el: HTMLElement;
-  img: HTMLImageElement;
+  thumbImg: HTMLImageElement;
+  displayImg: HTMLImageElement;
   sheen: HTMLElement;
   badge: HTMLElement;
   placeholder: HTMLElement;
@@ -65,7 +97,9 @@ interface SlotView {
   phTitle: HTMLElement;
   phStatus: HTMLElement;
   phDate: HTMLElement;
+  logicalIndex: number | null;
   boundSlotKey: string;
+  boundIssueId: string | null;
 }
 
 export function mountCircularGallery(
@@ -82,16 +116,24 @@ export function mountCircularGallery(
   track.className = 'carousel-track';
   stageEl.append(track);
 
-  const slotOffsets = count === 1 ? [0] : [-3, -2, -1, 0, 1, 2, 3];
-  const slots: SlotView[] = slotOffsets.map((offset) => {
+  const poolSize = count === 1 ? 1 : 7;
+  const slots: SlotView[] = Array.from({ length: poolSize }, () => {
     const card = document.createElement('article');
     card.className = 'gallery-card';
-    card.setAttribute('tabindex', offset === 0 ? '0' : '-1');
+    card.setAttribute('tabindex', '-1');
 
-    const img = document.createElement('img');
-    img.className = 'gallery-card-img';
-    img.draggable = false;
-    img.decoding = 'async';
+    // Dual-layer progressive image stack:
+    // thumbImg stays visible immediately; displayImg fades smoothly on top once decoded.
+    const thumbImg = document.createElement('img');
+    thumbImg.className = 'gallery-card-img gallery-card-thumb';
+    thumbImg.draggable = false;
+    thumbImg.decoding = 'async';
+
+    const displayImg = document.createElement('img');
+    displayImg.className = 'gallery-card-img gallery-card-display';
+    displayImg.draggable = false;
+    displayImg.decoding = 'async';
+    displayImg.alt = '';
 
     const sheen = document.createElement('div');
     sheen.className = 'gallery-card-sheen';
@@ -113,12 +155,12 @@ export function mountCircularGallery(
     phDate.className = 'slot-ph-date';
     placeholder.append(phSeq, phTitle, phStatus, phDate);
 
-    card.append(img, sheen, badge, placeholder);
+    card.append(thumbImg, displayImg, sheen, badge, placeholder);
     track.append(card);
     return {
-      offset,
       el: card,
-      img,
+      thumbImg,
+      displayImg,
       sheen,
       badge,
       placeholder,
@@ -126,7 +168,9 @@ export function mountCircularGallery(
       phTitle,
       phStatus,
       phDate,
+      logicalIndex: null,
       boundSlotKey: '',
+      boundIssueId: null,
     };
   });
 
@@ -142,7 +186,7 @@ export function mountCircularGallery(
   let activePointerId: number | null = null;
   let dragStartX = 0;
   let dragStartPos = 0;
-  let downSlotOffset: number | null = null;
+  let downLogicalIndex: number | null = null;
   const history: Array<{ x: number; t: number }> = [];
 
   function getSpacingPx(): number {
@@ -153,13 +197,32 @@ export function mountCircularGallery(
     return Math.min(340, Math.round(w * 0.29));
   }
 
+  function getBestLoadedImg(view: SlotView): HTMLImageElement | null {
+    if (
+      view.displayImg.classList.contains('is-ready') &&
+      view.displayImg.complete &&
+      view.displayImg.naturalWidth > 0
+    ) {
+      return view.displayImg;
+    }
+    if (
+      view.thumbImg.classList.contains('is-ready') &&
+      view.thumbImg.complete &&
+      view.thumbImg.naturalWidth > 0
+    ) {
+      return view.thumbImg;
+    }
+    return null;
+  }
+
   function applyCardAspectFrame(view: SlotView, item: GallerySlot): void {
     const stageH = stageEl.clientHeight || 400;
     const stageW = stageEl.clientWidth || 1000;
     const maxH = Math.max(220, Math.round(stageH * 0.86));
-    const maxW = stageW < 600
-      ? Math.round(Math.min(stageW * 0.72, 300))
-      : Math.round(Math.min(stageW * 0.34, 380));
+    const maxW =
+      stageW < 600
+        ? Math.round(Math.min(stageW * 0.72, 300))
+        : Math.round(Math.min(stageW * 0.34, 380));
 
     // Published artwork uses true aspect ratio; reserved empty solar-term slots use 3:4 portrait mat
     const aspect = item.issue
@@ -180,42 +243,67 @@ export function mountCircularGallery(
     view.el.style.marginTop = `${Math.round(-rh / 2)}px`;
   }
 
+  function clearImageElement(img: HTMLImageElement): void {
+    img.classList.remove('is-ready');
+    img.removeAttribute('src');
+    delete img.dataset.src;
+  }
+
   function bindSlotContent(view: SlotView, logicalIndex: number): void {
     const idx = wrapIndex(logicalIndex, count);
     const item = items[idx];
     applyCardAspectFrame(view, item);
 
-    const bindKey = `${idx}:${item.status}:${item.issue?.id ?? ''}`;
+    view.logicalIndex = logicalIndex;
     view.el.dataset.logicalIndex = String(logicalIndex);
 
+    const bindKey = `${idx}:${item.status}:${item.issue?.id ?? ''}`;
     if (view.boundSlotKey === bindKey) return;
     view.boundSlotKey = bindKey;
 
     if (item.issue) {
+      const issueId = item.issue.id;
+      const issueChanged = view.boundIssueId !== issueId;
+      view.boundIssueId = issueId;
+
       view.el.classList.remove('is-locked');
-      view.img.style.display = 'block';
+      view.thumbImg.style.display = 'block';
+      view.displayImg.style.display = 'block';
       view.sheen.style.display = 'block';
       view.badge.style.display = '';
       view.placeholder.style.display = 'none';
 
-      const isCenter = logicalIndex === Math.round(position);
-      const desiredSrc = isCenter ? item.issue.display.url : item.issue.thumb.url;
-      if (view.img.dataset.src !== desiredSrc) {
-        view.img.dataset.src = desiredSrc;
-        view.img.src = desiredSrc;
+      if (issueChanged) {
+        // Hide stale decoded bitmap immediately before assigning new URL (prevents old-photo ghosting)
+        clearImageElement(view.thumbImg);
+        clearImageElement(view.displayImg);
+        view.el.classList.add('is-loading');
+
+        const thumbUrl = item.issue.thumb.url;
+        view.thumbImg.dataset.src = thumbUrl;
+        view.thumbImg.alt = `${item.title} 节气图`;
+        view.thumbImg.src = thumbUrl;
+        if (view.thumbImg.complete && view.thumbImg.naturalWidth > 0) {
+          view.thumbImg.classList.add('is-ready');
+          view.el.classList.remove('is-loading');
+        }
       }
-      view.img.alt = `${item.title} 节气图`;
       view.el.setAttribute('aria-disabled', 'false');
     } else {
+      view.boundIssueId = null;
       view.el.classList.add('is-locked');
-      view.img.style.display = 'none';
-      view.img.removeAttribute('src');
-      delete view.img.dataset.src;
+      view.el.classList.remove('is-loading');
+      view.thumbImg.style.display = 'none';
+      view.displayImg.style.display = 'none';
+      clearImageElement(view.thumbImg);
+      clearImageElement(view.displayImg);
       view.sheen.style.display = 'none';
       view.badge.style.display = 'none';
       view.placeholder.style.display = 'flex';
 
-      view.phSeq.textContent = item.termIndex ? `第 ${String(item.termIndex).padStart(2, '0')} 节气` : '待发布';
+      view.phSeq.textContent = item.termIndex
+        ? `第 ${String(item.termIndex).padStart(2, '0')} 节气`
+        : '待发布';
       view.phTitle.textContent = item.title;
       if (item.status === 'upcoming') {
         view.phStatus.textContent = item.daysUntil === 1 ? '明天到来' : `还有 ${item.daysUntil} 天`;
@@ -229,12 +317,46 @@ export function mountCircularGallery(
     }
   }
 
+  function ensureDisplayLoaded(view: SlotView, item: GallerySlot): void {
+    if (!item.issue || view.boundIssueId !== item.issue.id) return;
+    const displayUrl = item.issue.display.url;
+    if (view.displayImg.dataset.src === displayUrl) return;
+
+    view.displayImg.classList.remove('is-ready');
+    view.displayImg.dataset.src = displayUrl;
+    view.displayImg.src = displayUrl;
+    if (view.displayImg.complete && view.displayImg.naturalWidth > 0) {
+      view.displayImg.classList.add('is-ready');
+      view.el.classList.remove('is-loading');
+    }
+  }
+
   function renderFrame(): void {
     const spacing = getSpacingPx();
     const baseIndex = Math.round(position);
 
-    for (const view of slots) {
-      const logicalIndex = baseIndex + view.offset;
+    const needed =
+      poolSize === 1
+        ? [0]
+        : [
+            baseIndex - 3,
+            baseIndex - 2,
+            baseIndex - 1,
+            baseIndex,
+            baseIndex + 1,
+            baseIndex + 2,
+            baseIndex + 3,
+          ];
+    const reconciled = reconcilePoolSlots(
+      slots.map((s) => s.logicalIndex),
+      needed,
+    );
+
+    let centerSlot: SlotView | null = null;
+
+    for (let i = 0; i < slots.length; i++) {
+      const view = slots[i];
+      const logicalIndex = reconciled[i];
       bindSlotContent(view, logicalIndex);
 
       const d = logicalIndex - position;
@@ -247,35 +369,56 @@ export function mountCircularGallery(
       view.el.style.opacity = pose.opacity.toFixed(3);
       view.el.style.zIndex = String(pose.zIndex);
       view.el.classList.toggle('is-center', isCenter);
+      view.el.setAttribute('tabindex', logicalIndex === baseIndex ? '0' : '-1');
       view.el.style.pointerEvents = pose.opacity < 0.08 ? 'none' : 'auto';
 
       const item = items[wrapIndex(logicalIndex, count)];
-      if (isCenter && item.issue) {
-        if (view.img.dataset.src !== item.issue.display.url) {
-          view.img.dataset.src = item.issue.display.url;
-          view.img.src = item.issue.display.url;
-        }
+      // Progressively preload high-res display image on center & immediate neighbors while thumb stays visible underneath
+      if (Math.abs(d) <= 1.25 && item.issue) {
+        ensureDisplayLoaded(view, item);
+      }
+      if (logicalIndex === baseIndex) {
+        centerSlot = view;
       }
     }
 
     const activeIdx = wrapIndex(baseIndex, count);
     if (activeIdx !== lastReportedIdx) {
       lastReportedIdx = activeIdx;
-      const centerSlot = slots.find((s) => s.offset === 0) ?? slots[0];
       const item = items[activeIdx];
-      opts.onActiveChange(item, activeIdx, item.issue ? centerSlot.img : null);
+      opts.onActiveChange(item, activeIdx, centerSlot && item.issue ? getBestLoadedImg(centerSlot) : null);
     }
   }
 
   for (const view of slots) {
-    view.img.addEventListener('load', () => {
+    view.thumbImg.addEventListener('load', () => {
+      const expectedSrc = view.thumbImg.dataset.src;
+      if (!expectedSrc || view.thumbImg.getAttribute('src') !== expectedSrc) return;
+      view.thumbImg.classList.add('is-ready');
+      view.el.classList.remove('is-loading');
+
       const baseIndex = Math.round(position);
-      const logicalIndex = Number(view.el.dataset.logicalIndex);
-      if (logicalIndex === baseIndex) {
+      if (view.logicalIndex === baseIndex) {
         const activeIdx = wrapIndex(baseIndex, count);
         const item = items[activeIdx];
-        if (item.issue) {
-          opts.onActiveChange(item, activeIdx, view.img);
+        if (item.issue && view.boundIssueId === item.issue.id) {
+          opts.onActiveChange(item, activeIdx, getBestLoadedImg(view));
+        }
+      }
+    });
+
+    view.displayImg.addEventListener('load', () => {
+      const expectedSrc = view.displayImg.dataset.src;
+      if (!expectedSrc || view.displayImg.getAttribute('src') !== expectedSrc) return;
+      view.displayImg.classList.add('is-ready');
+      view.el.classList.remove('is-loading');
+
+      const baseIndex = Math.round(position);
+      if (view.logicalIndex === baseIndex) {
+        const activeIdx = wrapIndex(baseIndex, count);
+        const item = items[activeIdx];
+        if (item.issue && view.boundIssueId === item.issue.id) {
+          opts.onActiveChange(item, activeIdx, view.displayImg);
         }
       }
     });
@@ -344,7 +487,9 @@ export function mountCircularGallery(
     history.push({ x: ev.clientX, t: performance.now() });
 
     const hitCard = (ev.target as HTMLElement)?.closest('.gallery-card') as HTMLElement | null;
-    downSlotOffset = hitCard ? Number(hitCard.dataset.logicalIndex) - Math.round(position) : null;
+    downLogicalIndex = hitCard && hitCard.dataset.logicalIndex !== undefined
+      ? Number(hitCard.dataset.logicalIndex)
+      : null;
 
     stageEl.classList.add('is-dragging');
     try {
@@ -384,17 +529,19 @@ export function mountCircularGallery(
     }
 
     if (!dragMoved) {
-      if (downSlotOffset !== null && downSlotOffset !== 0 && count > 1) {
-        // Side card tap smoothly brings that slot into focus so users can browse the 24-term wheel
-        target = Math.round(position) + downSlotOffset;
+      const baseIndex = Math.round(position);
+      if (downLogicalIndex !== null && downLogicalIndex !== baseIndex && count > 1) {
+        // Side card tap smoothly glides that exact card DOM node into focus
+        target = downLogicalIndex;
         ensureRunning();
-      } else if (downSlotOffset === 0) {
-        const activeIdx = wrapIndex(Math.round(position), count);
+      } else if (downLogicalIndex === baseIndex) {
+        const activeIdx = wrapIndex(baseIndex, count);
         const item = items[activeIdx];
         // Upcoming or unpublished slots CANNOT be clicked to open zoom modal
         if (item.issue) {
-          const centerSlot = slots.find((s) => s.offset === 0) ?? slots[0];
-          opts.onSelectCenter(item.issue, centerSlot.img);
+          const centerSlot = slots.find((s) => s.logicalIndex === baseIndex) ?? slots[0];
+          const sourceImg = getBestLoadedImg(centerSlot) ?? centerSlot.thumbImg;
+          opts.onSelectCenter(item.issue, sourceImg);
         }
       }
       return;
@@ -426,7 +573,8 @@ export function mountCircularGallery(
   let wheelLockUntil = 0;
   function onWheel(ev: WheelEvent): void {
     if (count <= 1) return;
-    const dominant = Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.shiftKey ? ev.deltaY : 0;
+    const dominant =
+      Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.shiftKey ? ev.deltaY : 0;
     if (Math.abs(dominant) < 12) return;
     ev.preventDefault();
     const now = performance.now();
@@ -443,12 +591,14 @@ export function mountCircularGallery(
       ev.preventDefault();
       step(-1);
     } else if (ev.key === 'Enter' || ev.key === ' ') {
-      const activeIdx = wrapIndex(Math.round(position), count);
+      const baseIndex = Math.round(position);
+      const activeIdx = wrapIndex(baseIndex, count);
       const item = items[activeIdx];
-      const centerSlot = slots.find((s) => s.offset === 0) ?? slots[0];
+      const centerSlot = slots.find((s) => s.logicalIndex === baseIndex);
       if (item.issue && centerSlot && document.activeElement === centerSlot.el) {
         ev.preventDefault();
-        opts.onSelectCenter(item.issue, centerSlot.img);
+        const sourceImg = getBestLoadedImg(centerSlot) ?? centerSlot.thumbImg;
+        opts.onSelectCenter(item.issue, sourceImg);
       }
     }
   }

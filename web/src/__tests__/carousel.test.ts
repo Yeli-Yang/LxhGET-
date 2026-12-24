@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeCardPose, projectMomentum, wrapIndex } from '../carousel';
+import { computeCardPose, projectMomentum, reconcilePoolSlots, wrapIndex } from '../carousel';
 
 describe('circular coverflow carousel math', () => {
   it('wraps negative and overflow indices seamlessly for circular looping', () => {
@@ -31,5 +31,24 @@ describe('circular coverflow carousel math', () => {
     expect(right1.opacity).toBeGreaterThan(0.5);
 
     expect(far.opacity).toBe(0);
+  });
+
+  it('preserves DOM slot identity for visible cards across adjacent swipes to prevent image ghosting', () => {
+    // Initial visible window around index 23: [20, 21, 22, 23, 24, 25, 26]
+    const initial = [20, 21, 22, 23, 24, 25, 26];
+    // Swipe left to index 22: needed window is [19, 20, 21, 22, 23, 24, 25]
+    const next = reconcilePoolSlots(initial, [19, 20, 21, 22, 23, 24, 25]);
+
+    // Every still-visible logicalIndex MUST stay in its exact same DOM pool index (zero src overwrite!)
+    for (const kept of [20, 21, 22, 23, 24, 25]) {
+      expect(next.indexOf(kept)).toBe(initial.indexOf(kept));
+    }
+    // Only the single off-screen slot (26 at pool index 6) is recycled for the entering edge (19)
+    expect(next[6]).toBe(19);
+    expect(new Set(next).size).toBe(7);
+
+    // Jumping far reassigns all 7 slots cleanly with zero duplicates
+    const jumped = reconcilePoolSlots(next, [100, 101, 102, 103, 104, 105, 106]);
+    expect(new Set(jumped)).toEqual(new Set([100, 101, 102, 103, 104, 105, 106]));
   });
 });
