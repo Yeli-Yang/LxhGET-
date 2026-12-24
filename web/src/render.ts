@@ -447,13 +447,15 @@ export class AppShell {
     const rel = this.manifest?.app_release ?? null;
 
     if (rel && !inApp) {
-      const apkBtn = el('a', 'btn-accent dock-btn', '下载 Android 安装包');
+      const apkBtn = el('a', 'btn-accent dock-btn', '下载 Android 版');
       apkBtn.href = rel.apk_url;
       apkBtn.download = '';
+      apkBtn.setAttribute('aria-label', '下载 Android 安装包');
       btnRow.append(apkBtn);
     } else {
-      const apkGuideBtn = el('a', 'btn-accent dock-btn', '下载 Android 安装包');
+      const apkGuideBtn = el('a', 'btn-accent dock-btn', '下载 Android 版');
       apkGuideBtn.href = '#/android';
+      apkGuideBtn.setAttribute('aria-label', '下载 Android 安装包');
       apkGuideBtn.addEventListener('click', (ev) => {
         ev.preventDefault();
         navigateTo('android');
@@ -461,8 +463,9 @@ export class AppShell {
       btnRow.append(apkGuideBtn);
     }
 
-    const iosBtn = el('a', 'btn-glass dock-btn', 'iPhone 快捷指令指南');
+    const iosBtn = el('a', 'btn-glass dock-btn', 'iPhone 快捷指令');
     iosBtn.href = '#/ios';
+    iosBtn.setAttribute('aria-label', '查看 iPhone 快捷指令指南');
     iosBtn.addEventListener('click', (ev) => {
       ev.preventDefault();
       navigateTo('ios');

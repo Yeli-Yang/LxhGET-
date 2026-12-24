@@ -1344,7 +1344,7 @@ body.modal-open {
   }
 
   .carousel-stage {
-    height: clamp(390px, 63dvh, 560px);
+    height: clamp(320px, calc(100dvh - 258px), 580px);
   }
 
   .gallery-card {
@@ -1386,9 +1386,9 @@ body.modal-open {
     width: auto;
     max-width: none;
     min-width: 0;
-    height: 44px;
-    padding: 0 10px;
-    font-size: 13px;
+    height: 46px;
+    padding: 0 14px;
+    font-size: 14px;
   }
 
   .quiet-footer {
