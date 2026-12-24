@@ -53,11 +53,25 @@
 
 ## 3. 每期发布标准 SOP
 
-### Step 1：获取下次唤醒窗口
+### Step 1：获取下次唤醒窗口与官方原图（主源 → 免登录备源 → 人工兜底）
 ```bash
 lxh-tool next --cadence solar_terms
 ```
-根据返回的 `data.next_expected.window_start` 与 `window_end` 安排唤醒检查。在窗口内，对照 `config/project.config.json` 中的 `sources[]` 官方渠道确认是否发布了新一期节气插画，将无损原图保存到 `<private>/raw/<slug>.<ext>`。
+根据返回的 `data.next_expected.window_start` 与 `window_end` 安排唤醒检查。经实测，《罗小黑战记》官方固定在**节气当天北京时间 `08:00:00`** 准点发布，因此建议从节气当天 **`08:05 CST`** 起按以下优先级低频巡检（每次间隔 `15–30` 分钟，查到即停，不刷频率）：
+
+1. **主源：官方 X `@lxhcat`（`https://x.com/lxhcat`）**
+   - 使用已登录的只读 X 会话检查 `@lxhcat` 最新原创帖（过滤转发、番宣、周边广告与二创，节气图正文通常极简，如「冬至～」「小寒～」）；
+   - 获取到新推文 ID 后，下载带 `?name=orig` 的无水印原图（如 `https://pbs.twimg.com/media/<id>.jpg?name=orig`），也可直接调只读接口 `https://api.fxtwitter.com/lxhcat/status/<tweet_id>` 提取 `media.photos[0].url`。
+2. **备用源（免登录、零验证码）：`lxh-fan-wiki.site` + `fxtwitter`**
+   - 若 X 登录态失效或触发限流，切到 `lxh-fan-wiki.site` 的公开只读 MediaWiki API：
+     `https://lxh-fan-wiki.site/api.php?action=parse&page=二十四節気/二十四節気_<节气年>&prop=wikitext&format=json`
+   - **年份边界提醒**：该站按农历年（立春→次年大寒）归档，**1 月的小寒/大寒位于上一年词条末尾**（例如 2027 年 1 月小寒/大寒在 `二十四節気_2026`，2 月立春起切到 `二十四節気_2027`）；
+   - 从词条提取当期 `https://x.com/lxhcat/status/<tweet_id>`，再经 `https://api.fxtwitter.com/lxhcat/status/<tweet_id>` 拉取 `?name=orig` 官方原图。
+   - *(注：`luoxiaohei.huijiwiki.com` 存在 Cloudflare 交互式人机验证，不要用无头脚本请求它。)*
+3. **超时人工兜底**：
+   - 若节气当天超过北京时间 `20:00`（12 小时后）主备两源均未获取到新图，主动通知维护者人工提供 `x.com/lxhcat/status/...` 链接或原图文件。
+
+将验证确认后的无损原图保存到 `<private>/raw/<slug>.<ext>`。
 
 ### Step 2：标注主体框并生成多设备本地质检图
 给出画面核心主体（例如角色面部与主体轮廓）的归一化矩形 `x,y,w,h`（范围 `0..1`），运行：

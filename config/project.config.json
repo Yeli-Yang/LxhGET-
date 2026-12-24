@@ -17,7 +17,23 @@
     "quiet_hours_local": [23, 8],
     "min_interval_min": 30
   },
-  "sources": [],
+  "sources": [
+    {
+      "name": "X @lxhcat（官方首发主源）",
+      "url": "https://x.com/lxhcat",
+      "note": "官方在节气当天北京时间 08:00 准点发布，直接下载无水印 ?name=orig 原图；仅在节气窗口 08:05 起低频检查，避免账号风控。"
+    },
+    {
+      "name": "罗小黑战记 FAN WIKI 二十四节气（免登录备用源）",
+      "url": "https://lxh-fan-wiki.site/?curid=1085",
+      "note": "MediaWiki 只读 API 免登录可用（按立春至次年大寒分年，如 二十四節気/二十四節気_2026）；提取 x.com/lxhcat/status/<id> 后走 api.fxtwitter.com/lxhcat/status/<id> 拿无水印 orig 原图。"
+    },
+    {
+      "name": "微博 @罗小黑CAT（官方同步参考）",
+      "url": "https://weibo.com/u/2019071187",
+      "note": "官方中文主号，与 X 同步于 08:00 发布；免登录访问受限，仅作人工兜底或出处核对。"
+    }
+  ],
   "source_default_credit": "《罗小黑战记》官方",
   "copyright_notice": "所有节气插画版权均归《罗小黑战记》官方及原作者所有。本项目为免费、无广告、开源的粉丝自制工具，不用于任何商业用途。",
   "signing_cert_sha256": "",
