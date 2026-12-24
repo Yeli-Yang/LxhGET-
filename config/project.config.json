@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "project_id": "lxh-solar-terms",
-  "display_name": "罗小黑节气壁纸",
-  "short_name": "小黑节气",
+  "display_name": "嘿·节气",
+  "short_name": "嘿·节气",
   "tagline": "每逢二十四节气，自动换上官方新图",
   "site_url": "https://lxh.yeliyang.cn",
   "github_repo_url": "https://github.com/Yeli-Yang/LxhGET-",

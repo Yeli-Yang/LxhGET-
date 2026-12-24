@@ -33,7 +33,7 @@ import {
   SchemeMode,
 } from './theme';
 import { detectInAppBrowser } from './ua';
-import { openArtworkViewer } from './viewer';
+import { closeArtworkViewer, openArtworkViewer } from './viewer';
 
 type ParsedRoute =
   | { kind: 'home' }
@@ -71,6 +71,43 @@ function navigateToHash(targetHash: string): void {
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
+
+const HEI_GLYPH_PATH =
+  'M3.8,5.19L3.8,4.71L3.8,4.71L4.69,5.19L7.43,5.19L7.43,5.75L4.6,5.75L4.6,15.62Q4.6,15.66 4.5,15.73Q4.41,15.81 4.27,15.86Q4.13,15.92 3.95,15.92L3.8,15.92ZM7.12,5.19L6.95,5.19L7.49,4.62L8.66,5.54Q8.58,5.63 8.39,5.74Q8.19,5.84 7.93,5.88L7.93,14.81Q7.93,14.86 7.81,14.96Q7.69,15.05 7.53,15.11Q7.38,15.18 7.23,15.18L7.12,15.18ZM4.17,13.4L7.34,13.4L7.34,13.96L4.17,13.96ZM10.23,16.42L10.56,16.44Q10.66,17.35 10.42,18.03Q10.19,18.72 9.82,19.16Q9.45,19.61 9.1,19.85Q8.91,19.98 8.68,20.06Q8.45,20.14 8.26,20.14Q8.06,20.13 7.95,19.98Q7.86,19.79 7.96,19.58Q8.06,19.37 8.28,19.24Q8.69,19.03 9.1,18.62Q9.51,18.2 9.82,17.63Q10.14,17.07 10.23,16.42ZM12.38,16.42Q12.84,16.96 13.07,17.44Q13.31,17.92 13.38,18.33Q13.45,18.74 13.41,19.04Q13.36,19.35 13.22,19.51Q13.08,19.66 12.91,19.66Q12.73,19.66 12.55,19.46Q12.58,18.75 12.44,17.91Q12.31,17.07 12.1,16.49ZM14.59,16.35Q15.25,16.81 15.65,17.27Q16.05,17.74 16.23,18.14Q16.4,18.55 16.41,18.87Q16.42,19.18 16.31,19.38Q16.2,19.57 16.01,19.59Q15.83,19.61 15.62,19.42Q15.59,18.96 15.37,18.41Q15.16,17.87 14.88,17.35Q14.6,16.83 14.33,16.46ZM11.29,5.82Q11.95,6.38 12.29,6.9Q12.62,7.43 12.7,7.85Q12.79,8.27 12.69,8.53Q12.58,8.8 12.39,8.86Q12.19,8.91 11.97,8.69Q11.95,8.04 11.66,7.25Q11.36,6.45 11.03,5.91ZM17.14,16.27Q18.11,16.77 18.73,17.28Q19.35,17.79 19.67,18.25Q20.0,18.72 20.1,19.1Q20.2,19.48 20.12,19.71Q20.03,19.94 19.84,20.0Q19.64,20.05 19.38,19.88Q19.22,19.35 18.8,18.71Q18.38,18.07 17.88,17.46Q17.38,16.85 16.92,16.42ZM9.88,9.64L18.46,9.64L18.46,10.19L9.88,10.19ZM17.99,4.43L17.83,4.43L18.35,3.86L19.53,4.76Q19.46,4.86 19.25,4.96Q19.05,5.06 18.81,5.1L18.81,10.69Q18.81,10.73 18.69,10.81Q18.57,10.9 18.41,10.96Q18.25,11.03 18.11,11.03L17.99,11.03ZM9.49,4.43L9.49,3.95L9.49,3.95L10.4,4.43L18.5,4.43L18.5,4.97L10.3,4.97L10.3,11.03Q10.3,11.06 10.21,11.14Q10.12,11.21 9.97,11.27Q9.82,11.32 9.64,11.32L9.49,11.32ZM13.71,4.43L14.53,4.43L14.53,15.34L13.71,15.34ZM9.58,12.4L17.14,12.4L17.87,11.53Q17.87,11.53 18.1,11.7Q18.33,11.88 18.65,12.14Q18.98,12.4 19.24,12.66Q19.16,12.95 18.77,12.95L9.73,12.95ZM8.17,14.96L18.03,14.96L18.77,14.08Q18.77,14.08 18.9,14.19Q19.03,14.29 19.25,14.46Q19.46,14.62 19.69,14.83Q19.92,15.03 20.11,15.22Q20.03,15.51 19.64,15.51L8.32,15.51ZM16.29,5.75L17.61,6.3Q17.57,6.43 17.44,6.49Q17.31,6.54 16.99,6.52Q16.81,6.82 16.54,7.27Q16.27,7.73 15.98,8.19Q15.7,8.66 15.46,9.03L15.23,8.86Q15.42,8.41 15.61,7.84Q15.81,7.27 15.99,6.7Q16.18,6.13 16.29,5.75Z';
+
+function createBrandMarkSvg(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.classList.add('brand-icon');
+  const path = document.createElementNS(SVG_NS, 'path');
+  path.setAttribute('d', HEI_GLYPH_PATH);
+  path.setAttribute('fill', 'currentColor');
+  path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '0.48');
+  path.setAttribute('stroke-linejoin', 'round');
+  svg.append(path);
+  return svg;
+}
+
+function createChevronSvg(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 14 14');
+  svg.setAttribute('width', '12');
+  svg.setAttribute('height', '12');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.9');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.classList.add('year-chevron');
+
+  const path = document.createElementNS(SVG_NS, 'path');
+  path.setAttribute('d', 'M3.2 5.2L7 9l3.8-3.8');
+  svg.append(path);
+  return svg;
+}
 
 function createSchemeSvg(kind: 'sun' | 'moon'): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, 'svg');
@@ -132,6 +169,7 @@ export class AppShell {
   private loadedYearArchive: YearArchive | null = null;
   private loadingYear: number | null = null;
   private yearSwitchError: string | null = null;
+  private yearMenuOpen = false;
   private switchRequestId = 0;
   private geoPromptAttempted = false;
 
@@ -153,7 +191,23 @@ export class AppShell {
     }
     applyTheme(this.palette, this.scheme);
     installLiquidGlassPointerTracking();
+
     window.addEventListener('hashchange', () => this.onHashChange());
+    document.addEventListener('pointerdown', (ev) => {
+      if (!this.yearMenuOpen) return;
+      const target = ev.target as Element | null;
+      if (!target?.closest('.year-dropdown')) {
+        this.setYearMenuOpen(false);
+      }
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (!this.yearMenuOpen) return;
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        this.setYearMenuOpen(false);
+        (this.root.querySelector('.year-dropdown-btn') as HTMLButtonElement | null)?.focus();
+      }
+    });
 
     // Silently refresh exact local coordinates only if user previously granted geolocation
     refreshGeoSilentlyIfGranted(() => this.refreshAutoScheme());
@@ -267,16 +321,51 @@ export class AppShell {
         this.loadingYear = null;
         this.yearSwitchError = null;
         this.activeSlotIndex = null;
+        this.activeTermKey = null;
       }
     }
   }
 
   private onHashChange(): void {
+    this.setYearMenuOpen(false);
+    closeArtworkViewer();
     this.syncFromRoute(true);
     this.render();
   }
 
+  /**
+   * Clicking 「嘿·节气」 always returns cleanly to the default home state:
+   * closes overlays/menus, exits subpages or historical years, clears any
+   * previously browsed term offset, and smoothly snaps back to the latest term.
+   */
+  private resetToDefaultHome(): void {
+    this.setYearMenuOpen(false);
+    closeArtworkViewer();
+    this.switchRequestId++;
+    this.loadingYear = null;
+    this.yearSwitchError = null;
+    this.activeSlotIndex = null;
+    this.activeTermKey = null;
+
+    const route = parseCurrentRoute();
+    if (route.kind === 'home' && this.selectedYear === null && this.carousel) {
+      const { initialIndex } = this.buildGallerySlots();
+      this.carousel.jumpTo(initialIndex, true);
+      this.syncYearDropdownUi();
+      return;
+    }
+
+    this.selectedYear = null;
+    this.loadedYearArchive = null;
+    if (window.location.hash !== '#/' && window.location.hash !== '') {
+      navigateToHash('#/');
+    } else {
+      this.render();
+    }
+  }
+
   private selectYearView(year: number | null): void {
+    this.setYearMenuOpen(false);
     if (year === null) {
       this.switchRequestId++;
       this.loadingYear = null;
@@ -284,6 +373,7 @@ export class AppShell {
       this.selectedYear = null;
       this.loadedYearArchive = null;
       this.activeSlotIndex = null;
+      this.activeTermKey = null;
       if (window.location.hash !== '#/' && window.location.hash !== '') {
         navigateToHash('#/');
       } else {
@@ -329,7 +419,7 @@ export class AppShell {
     const reqId = ++this.switchRequestId;
     this.loadingYear = year;
     this.yearSwitchError = null;
-    this.syncYearSwitcherUi();
+    this.syncYearDropdownUi();
 
     try {
       const archive = await fetchYearArchive(entry);
@@ -344,65 +434,130 @@ export class AppShell {
       this.loadingYear = null;
       this.yearSwitchError = err instanceof Error ? err.message : `加载 ${year} 年归档失败`;
       // Keep previous rendered gallery visible instead of breaking view
-      this.syncYearSwitcherUi();
+      this.syncYearDropdownUi();
     }
   }
 
-  private syncYearSwitcherUi(): void {
-    const bar = this.root.querySelector('.year-switcher');
-    if (!bar) return;
-    const pills = bar.querySelectorAll<HTMLButtonElement>('.year-pill');
-    pills.forEach((pill) => {
-      const raw = pill.dataset.year;
+  private setYearMenuOpen(open: boolean): void {
+    this.yearMenuOpen = open;
+    const wrap = this.root.querySelector('.year-dropdown') as HTMLElement | null;
+    if (!wrap) return;
+    wrap.classList.toggle('is-open', open);
+    const btn = wrap.querySelector('.year-dropdown-btn') as HTMLButtonElement | null;
+    const menu = wrap.querySelector('.year-dropdown-menu') as HTMLElement | null;
+    btn?.setAttribute('aria-expanded', String(open));
+    if (menu) {
+      menu.hidden = !open;
+      if (open) {
+        const activeOpt = menu.querySelector('.year-option.is-active') as HTMLElement | null;
+        activeOpt?.scrollIntoView?.({ block: 'nearest' });
+      }
+    }
+  }
+
+  private formatSelectedYearLabel(): string {
+    if (this.loadingYear !== null) return `${this.loadingYear} 年…`;
+    if (this.selectedYear === null) return '近一年';
+    const matched = this.findArchiveYearEntry(this.selectedYear);
+    return matched ? `${matched.label} 年` : `${this.selectedYear} 年`;
+  }
+
+  private syncYearDropdownUi(): void {
+    const wrap = this.root.querySelector('.year-dropdown') as HTMLElement | null;
+    if (!wrap) return;
+    const btn = wrap.querySelector('.year-dropdown-btn') as HTMLButtonElement | null;
+    const labelEl = wrap.querySelector('.year-dropdown-label') as HTMLElement | null;
+    if (labelEl) {
+      labelEl.textContent = this.formatSelectedYearLabel();
+    }
+    if (btn) {
+      btn.setAttribute('aria-busy', String(this.loadingYear !== null));
+      btn.setAttribute('aria-expanded', String(this.yearMenuOpen));
+    }
+
+    const opts = wrap.querySelectorAll<HTMLButtonElement>('.year-option');
+    opts.forEach((opt) => {
+      const raw = opt.dataset.year;
       const yr = raw === 'recent' ? null : Number(raw);
       const isSelected = yr === this.selectedYear && this.loadingYear === null;
       const isBusy = yr !== null && yr === this.loadingYear;
-      pill.classList.toggle('is-active', isSelected || isBusy);
-      pill.setAttribute('aria-pressed', String(isSelected));
-      pill.setAttribute('aria-busy', String(isBusy));
+      opt.classList.toggle('is-active', isSelected || isBusy);
+      opt.setAttribute('aria-selected', String(isSelected));
     });
 
-    const errNode = this.root.querySelector('.year-error-hint') as HTMLElement | null;
+    const errNode = wrap.querySelector('.year-error-hint') as HTMLElement | null;
     if (errNode) {
       errNode.textContent = this.yearSwitchError ?? '';
-      errNode.style.display = this.yearSwitchError ? 'block' : 'none';
+      errNode.hidden = !this.yearSwitchError;
     }
   }
 
-  private buildYearSwitcher(): HTMLElement | null {
+  private buildYearDropdown(): HTMLElement | null {
     const years = this.manifest?.archive_years ?? [];
     if (years.length < 2) return null;
 
-    const wrap = el('nav', 'year-switcher');
-    wrap.setAttribute('aria-label', '按节气年切换画廊');
+    const wrap = el('div', 'year-dropdown');
+    wrap.classList.toggle('is-open', this.yearMenuOpen);
 
-    const track = el('div', 'year-switcher-track');
+    const trigger = el('button', 'year-dropdown-btn');
+    trigger.type = 'button';
+    trigger.setAttribute('aria-haspopup', 'listbox');
+    trigger.setAttribute('aria-expanded', String(this.yearMenuOpen));
+    trigger.setAttribute('aria-busy', String(this.loadingYear !== null));
+    trigger.setAttribute('aria-label', '选择节气年份');
 
-    const addPill = (label: string, year: number | null) => {
-      const btn = el('button', 'year-pill', label);
-      btn.type = 'button';
-      btn.dataset.year = year === null ? 'recent' : String(year);
+    const labelSpan = el('span', 'year-dropdown-label', this.formatSelectedYearLabel());
+    trigger.append(labelSpan, createChevronSvg());
+    trigger.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      this.setYearMenuOpen(!this.yearMenuOpen);
+    });
+
+    const menu = el('div', 'year-dropdown-menu');
+    menu.setAttribute('role', 'listbox');
+    menu.setAttribute('aria-label', '按节气年切换画廊');
+    menu.hidden = !this.yearMenuOpen;
+
+    const addOption = (primaryText: string, subText: string, year: number | null) => {
+      const opt = el('button', 'year-option');
+      opt.type = 'button';
+      opt.setAttribute('role', 'option');
+      opt.dataset.year = year === null ? 'recent' : String(year);
       const isActive = year === this.selectedYear && this.loadingYear === null;
-      const isBusy = year !== null && year === this.loadingYear;
-      btn.classList.toggle('is-active', isActive || isBusy);
-      btn.setAttribute('aria-pressed', String(isActive));
-      btn.setAttribute('aria-busy', String(isBusy));
-      btn.addEventListener('click', () => this.selectYearView(year));
-      track.append(btn);
+      opt.classList.toggle('is-active', isActive);
+      opt.setAttribute('aria-selected', String(isActive));
+
+      opt.append(
+        el('span', 'year-option-label', primaryText),
+        el('span', 'year-option-meta', subText),
+      );
+      opt.addEventListener('click', () => this.selectYearView(year));
+      menu.append(opt);
     };
 
-    addPill('近一年', null);
+    addOption('近一年', '滚动一年', null);
     for (const entry of years) {
-      addPill(entry.label, entry.year);
+      addOption(`${entry.label} 年`, `${entry.count} 期`, entry.year);
     }
 
-    wrap.append(track);
+    menu.addEventListener('keydown', (ev) => {
+      const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('.year-option'));
+      if (items.length === 0) return;
+      const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+      if (ev.key === 'ArrowDown') {
+        ev.preventDefault();
+        items[(idx + 1 + items.length) % items.length].focus();
+      } else if (ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        items[(idx - 1 + items.length) % items.length].focus();
+      }
+    });
 
     const errHint = el('div', 'year-error-hint', this.yearSwitchError ?? '');
     errHint.setAttribute('role', 'status');
-    errHint.style.display = this.yearSwitchError ? 'block' : 'none';
-    wrap.append(errHint);
+    errHint.hidden = !this.yearSwitchError;
 
+    wrap.append(trigger, menu, errHint);
     return wrap;
   }
 
@@ -556,14 +711,13 @@ export class AppShell {
 
   render(): void {
     document.title = this.config.display_name;
+    this.yearMenuOpen = false;
     this.carousel?.destroy();
     this.carousel = null;
     this.root.textContent = '';
 
     const route = parseCurrentRoute();
     const isGalleryRoute = route.kind === 'home' || route.kind === 'year';
-    const showYearBar = isGalleryRoute && (this.manifest?.archive_years.length ?? 0) >= 2;
-    this.root.classList.toggle('has-year-bar', showYearBar);
 
     // Ambient full-bleed color glow + blurred artwork wash so Liquid Glass buttons visibly refract real light
     const ambient = el('div', 'ambient-backdrop');
@@ -599,27 +753,42 @@ export class AppShell {
       this.root.append(notice);
     }
 
-    // Minimal clean header: typography brand + quiet today lunar date on left, A/Sun/Moon pill on right
+    // Minimal clean header: dynamic solar-term emblem + 「嘿·节气」 + lunar date on left;
+    // Liquid Glass year dropdown + A/Sun/Moon pill on right.
     const header = el('header', 'top-chrome');
-    const brandStack = el('div', 'brand-stack');
     const brand = el('a', 'brand-link');
     brand.href = '#/';
+    brand.setAttribute('aria-label', `${this.config.display_name}，返回默认主界面`);
     brand.addEventListener('click', (ev) => {
       ev.preventDefault();
-      this.selectYearView(null);
+      this.resetToDefaultHome();
     });
-    brand.append(el('span', 'brand-title', this.config.display_name));
-    brandStack.append(brand);
+
+    const iconWrap = el('span', 'brand-icon-wrap');
+    iconWrap.append(createBrandMarkSvg());
+
+    const brandText = el('span', 'brand-text-stack');
+    brandText.append(el('span', 'brand-title', this.config.display_name));
 
     const todayLunar = formatLunarDateCst();
     if (todayLunar) {
       const lunarEl = el('span', 'today-lunar', `今日 · ${todayLunar}`);
       lunarEl.setAttribute('aria-label', `今日农历${todayLunar}`);
-      brandStack.append(lunarEl);
+      brandText.append(lunarEl);
     }
 
-    const schemeControl = this.buildSchemeControl();
-    header.append(brandStack, schemeControl);
+    brand.append(iconWrap, brandText);
+
+    const controls = el('div', 'header-controls');
+    if (isGalleryRoute) {
+      const yearDropdown = this.buildYearDropdown();
+      if (yearDropdown) {
+        controls.append(yearDropdown);
+      }
+    }
+    controls.append(this.buildSchemeControl());
+
+    header.append(brand, controls);
     this.root.append(header);
 
     const main = el('main', isGalleryRoute ? 'home-stage' : 'subpage-stage');
@@ -627,9 +796,9 @@ export class AppShell {
     this.root.append(main, this.buildFooter());
 
     if (route.kind === 'android') {
-      main.append(buildAndroidSubpage(this.manifest, this.config, () => navigateToHash('#/')));
+      main.append(buildAndroidSubpage(this.manifest, this.config, () => this.resetToDefaultHome()));
     } else if (route.kind === 'ios') {
-      main.append(buildIosSubpage(this.config, () => navigateToHash('#/')));
+      main.append(buildIosSubpage(this.config, () => this.resetToDefaultHome()));
     } else {
       this.renderHome(main, inApp);
     }
@@ -637,13 +806,6 @@ export class AppShell {
 
   private renderHome(main: HTMLElement, inApp: string | null): void {
     let pendingCarouselMount: (() => void) | null = null;
-
-    const yearBar = this.buildYearSwitcher();
-    if (yearBar) {
-      main.append(yearBar);
-      const activePill = yearBar.querySelector('.year-pill.is-active') as HTMLElement | null;
-      activePill?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
-    }
 
     if (this.errorMsg) {
       const panel = el('div', 'empty-center');

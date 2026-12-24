@@ -2,8 +2,10 @@ package cn.yeliyang.lxhwallpaper.ui
 
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.util.TypedValue
@@ -12,6 +14,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.widget.LinearLayout
+import android.widget.PopupWindow
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -71,6 +75,7 @@ class MainActivity :
     private var selectedArchiveYear: Int? = null // null = "近一年"
     private var activeGalleryIssues: List<IssueItem> = emptyList()
     private var yearSwitchSeq: Int = 0
+    private var yearPopup: PopupWindow? = null
 
     private var pendingSafSourceFile: File? = null
     private var isApplyingWallpaper: Boolean = false
@@ -116,6 +121,14 @@ class MainActivity :
 
         // Keep top-right settings icon clean with no unexplained permanent dot
         binding.settingsDot.visibility = View.GONE
+
+        // Unified 「嘿」 brand mark + clicking 「嘿·节气」 returns cleanly to default home state
+        binding.brandCluster.setOnClickListener { resetToDefaultHome() }
+        LiquidGlassViewHelper.attachLiquidPressFeedback(binding.brandCluster, pressScale = 0.96f)
+
+        // Liquid Glass year dropdown trigger
+        binding.yearDropdownBtn.setOnClickListener { showYearDropdownMenu() }
+        LiquidGlassViewHelper.attachLiquidPressFeedback(binding.yearDropdownBtn, pressScale = 0.94f)
 
         // Rounded artwork frame + tap hero to inspect full artwork sheet
         LiquidGlassViewHelper.clipRoundedCorners(binding.heroImage, 18f)
@@ -227,6 +240,32 @@ class MainActivity :
         }
     }
 
+    override fun onDestroy() {
+        yearPopup?.dismiss()
+        yearPopup = null
+        super.onDestroy()
+    }
+
+    /**
+     * Clicking 「嘿·节气」 dismisses any open year dropdown, resets the archive filter
+     * back to 「近一年」, and smoothly scrolls back to the latest solar-term hero card.
+     */
+    private fun resetToDefaultHome() {
+        yearPopup?.dismiss()
+        yearPopup = null
+
+        val manifest = currentManifest
+        if (manifest != null && selectedArchiveYear != null) {
+            yearSwitchSeq++
+            selectedArchiveYear = null
+            activeGalleryIssues = manifest.issues
+            renderYearDropdownTrigger(manifest.archiveYears)
+            updateGalleryDisplay(manifest.issues, manifest.latestIssue()?.id)
+        }
+
+        binding.mainScrollView.smoothScrollTo(0, 0)
+    }
+
     private fun refreshTodayLunarDate() {
         val lunar = LunarCalendar.formatTodayLunarCst()
         if (lunar.isNotBlank()) {
@@ -271,6 +310,14 @@ class MainActivity :
         binding.swipeRefresh.setColorSchemeColors(palette.accent)
         binding.swipeRefresh.setProgressBackgroundColorSchemeColor(palette.surfaceStrong)
 
+        binding.topBrandIcon.background = LiquidGlassViewHelper.buildGlassSurface(
+            this,
+            palette,
+            cornerRadiusDp = 9f,
+            customBg = palette.accent,
+            customBorder = palette.surfaceBorder,
+        )
+        ImageViewCompat.setImageTintList(binding.topBrandIcon, ColorStateList.valueOf(palette.accentFg))
         binding.topTitle.setTextColor(palette.ink)
         binding.topLunarDate.setTextColor(palette.inkSoft)
         binding.schemeControl.background = LiquidGlassViewHelper.buildSegmentedTrack(this, palette)
@@ -369,51 +416,142 @@ class MainActivity :
             palette.surfaceBorder,
         )
         binding.galleryCount.setTextColor(palette.inkSoft)
-        binding.yearSwitcherTrack.background = LiquidGlassViewHelper.buildSegmentedTrack(this, palette)
-        renderYearSwitcher(currentManifest?.archiveYears.orEmpty())
+        binding.yearDropdownBtn.background = LiquidGlassViewHelper.buildLiquidGlassIconDrawable(
+            this,
+            palette,
+            cornerRadiusDp = 999f,
+        )
+        binding.yearDropdownLabel.setTextColor(palette.ink)
+        ImageViewCompat.setImageTintList(binding.yearDropdownChevron, ColorStateList.valueOf(palette.inkSoft))
+        renderYearDropdownTrigger(currentManifest?.archiveYears.orEmpty())
         adapter.updateStyle(palette, currentManifest?.latestIssue()?.id)
     }
 
-    private fun renderYearSwitcher(archiveYears: List<ArchiveYearEntry>) {
+    private fun renderYearDropdownTrigger(archiveYears: List<ArchiveYearEntry>) {
         if (archiveYears.size < 2) {
-            binding.yearSwitcherScroll.visibility = View.GONE
-            binding.yearSwitcherTrack.removeAllViews()
+            binding.yearDropdownBtn.visibility = View.GONE
+            yearPopup?.dismiss()
+            yearPopup = null
             return
         }
-        binding.yearSwitcherScroll.visibility = View.VISIBLE
-        binding.yearSwitcherTrack.removeAllViews()
+        binding.yearDropdownBtn.visibility = View.VISIBLE
+        val yr = selectedArchiveYear
+        binding.yearDropdownLabel.text = if (yr == null) {
+            "近一年"
+        } else {
+            val matched = archiveYears.firstOrNull { it.year == yr }
+            "${matched?.label ?: yr.toString()} 年"
+        }
+    }
+
+    private fun showYearDropdownMenu() {
+        val archiveYears = currentManifest?.archiveYears.orEmpty()
+        if (archiveYears.size < 2) return
+
+        val existing = yearPopup
+        if (existing != null && existing.isShowing) {
+            existing.dismiss()
+            return
+        }
 
         val palette = activePalette
-        val padH = LiquidGlassViewHelper.dpInt(this, 14f)
-        val padV = LiquidGlassViewHelper.dpInt(this, 6f)
-        val gapPx = LiquidGlassViewHelper.dpInt(this, 4f)
+        val padOuter = LiquidGlassViewHelper.dpInt(this, 6f)
+        val itemPadH = LiquidGlassViewHelper.dpInt(this, 12f)
+        val itemPadV = LiquidGlassViewHelper.dpInt(this, 10f)
+        val popupWidth = LiquidGlassViewHelper.dpInt(this, 184f)
+        val maxHeightPx = LiquidGlassViewHelper.dpInt(this, 300f)
 
-        fun addPill(label: String, year: Int?, isFirst: Boolean) {
+        val listCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padOuter, padOuter, padOuter, padOuter)
+        }
+
+        fun addOption(primaryText: String, metaText: String, year: Int?) {
             val selected = selectedArchiveYear == year
-            val tv = TextView(this).apply {
-                text = label
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER
-                setPadding(padH, padV, padH, padV)
-                setTextColor(if (selected) palette.ink else palette.inkSoft)
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(itemPadH, itemPadV, itemPadH, itemPadV)
                 background = LiquidGlassViewHelper.buildYearPillDrawable(this@MainActivity, palette, selected)
                 layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 ).apply {
-                    if (!isFirst) marginStart = gapPx
+                    topMargin = LiquidGlassViewHelper.dpInt(this@MainActivity, 2f)
                 }
-                setOnClickListener { selectArchiveYear(year) }
+                setOnClickListener {
+                    yearPopup?.dismiss()
+                    selectArchiveYear(year)
+                }
             }
-            LiquidGlassViewHelper.attachLiquidPressFeedback(tv, pressScale = 0.94f)
-            binding.yearSwitcherTrack.addView(tv)
+
+            val labelTv = TextView(this).apply {
+                text = primaryText
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                setTextColor(palette.ink)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val metaTv = TextView(this).apply {
+                text = metaText
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setTextColor(if (selected) palette.accent else palette.inkSoft)
+            }
+            row.addView(labelTv)
+            row.addView(metaTv)
+            LiquidGlassViewHelper.attachLiquidPressFeedback(row, pressScale = 0.97f)
+            listCol.addView(row)
         }
 
-        addPill("近一年", null, isFirst = true)
+        addOption("近一年", "滚动一年", null)
         for (entry in archiveYears) {
-            addPill(entry.label, entry.year, isFirst = false)
+            addOption("${entry.label} 年", "${entry.count} 期", entry.year)
         }
+
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = true
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            addView(listCol)
+        }
+
+        val glassFrame = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = LiquidGlassViewHelper.buildGlassSurface(
+                this@MainActivity,
+                palette,
+                cornerRadiusDp = 18f,
+                strong = true,
+            )
+            elevation = LiquidGlassViewHelper.dp(this@MainActivity, 12f)
+            addView(
+                scroll,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
+
+        val widthSpec = View.MeasureSpec.makeMeasureSpec(popupWidth, View.MeasureSpec.EXACTLY)
+        val heightSpec = View.MeasureSpec.makeMeasureSpec(maxHeightPx, View.MeasureSpec.AT_MOST)
+        glassFrame.measure(widthSpec, heightSpec)
+        val popupHeight = glassFrame.measuredHeight.coerceAtMost(maxHeightPx)
+
+        val popup = PopupWindow(glassFrame, popupWidth, popupHeight, true).apply {
+            isOutsideTouchable = true
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            elevation = LiquidGlassViewHelper.dp(this@MainActivity, 12f)
+            setOnDismissListener {
+                binding.yearDropdownChevron.animate().rotation(0f).setDuration(180L).start()
+                if (yearPopup === this) yearPopup = null
+            }
+        }
+        yearPopup = popup
+        binding.yearDropdownChevron.animate().rotation(180f).setDuration(180L).start()
+
+        val xOff = binding.yearDropdownBtn.width - popupWidth
+        val yOff = LiquidGlassViewHelper.dpInt(this, 6f)
+        popup.showAsDropDown(binding.yearDropdownBtn, xOff, yOff)
     }
 
     private fun selectArchiveYear(year: Int?) {
@@ -424,7 +562,7 @@ class MainActivity :
             yearSwitchSeq++
             selectedArchiveYear = null
             activeGalleryIssues = manifest.issues
-            renderYearSwitcher(manifest.archiveYears)
+            renderYearDropdownTrigger(manifest.archiveYears)
             updateGalleryDisplay(manifest.issues, manifest.latestIssue()?.id)
             return
         }
@@ -432,7 +570,7 @@ class MainActivity :
         val entry = manifest.archiveYears.firstOrNull { it.year == year } ?: return
         val reqSeq = ++yearSwitchSeq
         selectedArchiveYear = year
-        renderYearSwitcher(manifest.archiveYears)
+        renderYearDropdownTrigger(manifest.archiveYears)
 
         lifecycleScope.launch {
             when (val res = app.manifestRepository.fetchYearArchive(entry)) {
@@ -445,7 +583,7 @@ class MainActivity :
                     if (reqSeq != yearSwitchSeq) return@launch
                     selectedArchiveYear = null
                     activeGalleryIssues = manifest.issues
-                    renderYearSwitcher(manifest.archiveYears)
+                    renderYearDropdownTrigger(manifest.archiveYears)
                     toast("加载 ${entry.label} 年归档失败，请稍后重试")
                 }
             }
@@ -694,7 +832,7 @@ class MainActivity :
                 binding.heroLatestBadge.visibility = View.GONE
                 binding.heroMeta.text = "官方发布新节气图后将自动显示在这里"
                 binding.heroSyncInfo.visibility = View.GONE
-                binding.yearSwitcherScroll.visibility = View.GONE
+                binding.yearDropdownBtn.visibility = View.GONE
                 binding.galleryCount.visibility = View.GONE
                 adapter.submitList(emptyList())
                 return@launch
@@ -742,7 +880,7 @@ class MainActivity :
                 selectedArchiveYear = null
                 activeGalleryIssues = manifest.issues
             }
-            renderYearSwitcher(manifest.archiveYears)
+            renderYearDropdownTrigger(manifest.archiveYears)
             updateGalleryDisplay(
                 if (selectedArchiveYear == null) manifest.issues else activeGalleryIssues,
                 latest.id,

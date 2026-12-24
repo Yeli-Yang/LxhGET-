@@ -139,6 +139,7 @@ export interface CarouselOptions {
 export interface CarouselHandle {
   destroy: () => void;
   step: (delta: number) => void;
+  jumpTo: (targetIndex: number, animate?: boolean) => void;
 }
 
 interface SlotView {
@@ -571,6 +572,29 @@ export function mountCircularGallery(
     ensureRunning();
   }
 
+  function jumpTo(targetIndex: number, animate = true): void {
+    if (count <= 0) return;
+    const base = Math.round(position);
+    const curWrapped = wrapIndex(base, count);
+    let delta = wrapIndex(targetIndex, count) - curWrapped;
+    if (delta > count / 2) delta -= count;
+    if (delta < -count / 2) delta += count;
+    const nextLogical = base + delta;
+    if (!animate || prefersReduced) {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      target = nextLogical;
+      position = nextLogical;
+      velocity = 0;
+      renderFrame();
+      return;
+    }
+    target = nextLogical;
+    ensureRunning();
+  }
+
   function onPointerDown(ev: PointerEvent): void {
     if (ev.button !== 0 && ev.pointerType === 'mouse') return;
 
@@ -735,6 +759,7 @@ export function mountCircularGallery(
 
   return {
     step,
+    jumpTo,
     destroy: () => {
       if (rafId) cancelAnimationFrame(rafId);
       if (layoutRafId) cancelAnimationFrame(layoutRafId);

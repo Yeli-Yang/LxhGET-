@@ -22,7 +22,7 @@
         android:layout_height="match_parent"
         android:orientation="vertical">
 
-        <!-- Minimal translucent chrome: Serif brand + quiet today lunar date on left, icon-only Liquid Glass A/Sun/Moon + Settings on right -->
+        <!-- Minimal translucent chrome: dynamic term icon + Serif 「嘿·节气」 + lunar date on left, icon-only Liquid Glass A/Sun/Moon + Settings on right -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="64dp"
@@ -31,37 +31,61 @@
             android:paddingHorizontal="20dp">
 
             <LinearLayout
+                android:id="@+id/brandCluster"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_marginEnd="10dp"
                 android:layout_weight="1"
-                android:orientation="vertical">
+                android:clickable="true"
+                android:contentDescription="返回嘿·节气默认主界面"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingVertical="4dp">
 
-                <TextView
-                    android:id="@+id/topTitle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:ellipsize="end"
-                    android:fontFamily="serif"
-                    android:letterSpacing="0.04"
-                    android:maxLines="1"
-                    android:text="@string/app_name"
-                    android:textColor="@color/ink"
-                    android:textSize="18sp"
-                    android:textStyle="bold" />
+                <ImageView
+                    android:id="@+id/topBrandIcon"
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
+                    android:layout_marginEnd="10dp"
+                    android:contentDescription="@null"
+                    android:importantForAccessibility="no"
+                    android:padding="4dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_brand_hei" />
 
-                <TextView
-                    android:id="@+id/topLunarDate"
-                    android:layout_width="wrap_content"
+                <LinearLayout
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="1dp"
-                    android:alpha="0.80"
-                    android:ellipsize="end"
-                    android:letterSpacing="0.06"
-                    android:maxLines="1"
-                    android:textColor="@color/ink_muted"
-                    android:textSize="11sp"
-                    android:visibility="gone" />
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/topTitle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:fontFamily="serif"
+                        android:letterSpacing="0.04"
+                        android:maxLines="1"
+                        android:text="@string/app_name"
+                        android:textColor="@color/ink"
+                        android:textSize="18sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/topLunarDate"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="1dp"
+                        android:alpha="0.80"
+                        android:ellipsize="end"
+                        android:letterSpacing="0.06"
+                        android:maxLines="1"
+                        android:textColor="@color/ink_muted"
+                        android:textSize="11sp"
+                        android:visibility="gone" />
+                </LinearLayout>
             </LinearLayout>
 
             <!-- Icon-only Liquid Glass 3-mode segmented control: A | Sun | Moon -->
@@ -156,6 +180,7 @@
             android:layout_weight="1">
 
             <androidx.core.widget.NestedScrollView
+                android:id="@+id/mainScrollView"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:clipToPadding="false"
@@ -383,21 +408,20 @@
                         </LinearLayout>
                     </LinearLayout>
 
-                    <!-- Vertical Solar-Term Library header ("图库") -->
+                    <!-- Vertical Solar-Term Library header ("图库") + Liquid Glass Year Dropdown -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="28dp"
-                        android:layout_marginBottom="10dp"
+                        android:layout_marginBottom="12dp"
                         android:gravity="center_vertical"
                         android:orientation="horizontal"
                         android:paddingHorizontal="4dp">
 
                         <TextView
                             android:id="@+id/galleryHeading"
-                            android:layout_width="0dp"
+                            android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_weight="1"
                             android:fontFamily="serif"
                             android:letterSpacing="0.04"
                             android:text="@string/gallery_heading"
@@ -409,30 +433,50 @@
                             android:id="@+id/galleryCount"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:paddingHorizontal="10dp"
+                            android:layout_marginStart="8dp"
+                            android:paddingHorizontal="9dp"
                             android:paddingVertical="3dp"
                             android:textSize="12sp"
                             android:visibility="gone" />
-                    </LinearLayout>
 
-                    <!-- Horizontal Liquid Glass solar-term year switcher (shown only when >= 2 years) -->
-                    <HorizontalScrollView
-                        android:id="@+id/yearSwitcherScroll"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="12dp"
-                        android:overScrollMode="never"
-                        android:scrollbars="none"
-                        android:visibility="gone">
+                        <View
+                            android:layout_width="0dp"
+                            android:layout_height="0dp"
+                            android:layout_weight="1" />
 
+                        <!-- Liquid Glass solar-term year dropdown trigger (shown only when >= 2 years) -->
                         <LinearLayout
-                            android:id="@+id/yearSwitcherTrack"
+                            android:id="@+id/yearDropdownBtn"
                             android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
+                            android:layout_height="34dp"
+                            android:clickable="true"
+                            android:contentDescription="选择节气年份"
+                            android:focusable="true"
                             android:gravity="center_vertical"
                             android:orientation="horizontal"
-                            android:padding="3dp" />
-                    </HorizontalScrollView>
+                            android:paddingStart="13dp"
+                            android:paddingEnd="10dp"
+                            android:visibility="gone">
+
+                            <TextView
+                                android:id="@+id/yearDropdownLabel"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="近一年"
+                                android:textColor="@color/ink"
+                                android:textSize="12.5sp"
+                                android:textStyle="bold" />
+
+                            <ImageView
+                                android:id="@+id/yearDropdownChevron"
+                                android:layout_width="13dp"
+                                android:layout_height="13dp"
+                                android:layout_marginStart="5dp"
+                                android:contentDescription="@null"
+                                android:importantForAccessibility="no"
+                                android:src="@drawable/ic_chevron_down" />
+                        </LinearLayout>
+                    </LinearLayout>
 
                     <!-- Clean 2-column vertical Photo Library grid (NOT horizontal carousel) -->
                     <androidx.recyclerview.widget.RecyclerView

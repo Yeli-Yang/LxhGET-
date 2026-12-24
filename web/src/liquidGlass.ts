@@ -7,7 +7,7 @@
  */
 
 const LIQUID_SELECTOR =
-  '.btn-accent, .btn-glass, .btn-chip, .zoom-close, .caption-arrow, .scheme-control, .inapp-dismiss';
+  '.btn-accent, .btn-glass, .btn-chip, .zoom-close, .caption-arrow, .scheme-control, .year-dropdown-btn, .inapp-dismiss';
 
 let installed = false;
 let activeTarget: HTMLElement | null = null;

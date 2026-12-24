@@ -1,5 +1,20 @@
 import { formatBytes, IssueItem } from './api';
 
+let activeViewerCleanup: (() => void) | null = null;
+
+/** Immediately closes any open artwork zoom viewer cleanly (used when resetting to home). */
+export function closeArtworkViewer(): void {
+  if (activeViewerCleanup) {
+    const fn = activeViewerCleanup;
+    activeViewerCleanup = null;
+    fn();
+    return;
+  }
+  const existing = document.querySelector('.zoom-overlay');
+  if (existing) existing.remove();
+  document.body.classList.remove('modal-open');
+}
+
 /**
  * Shared-element FLIP zoom viewer: smoothly expands directly from the clicked
  * gallery card's screen rect into full focus, highlights the artwork & original
@@ -9,8 +24,7 @@ export function openArtworkViewer(
   issue: IssueItem,
   sourceImgEl: HTMLImageElement | null,
 ): void {
-  const existing = document.querySelector('.zoom-overlay');
-  if (existing) existing.remove();
+  closeArtworkViewer();
 
   const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const sourceRect = sourceImgEl?.getBoundingClientRect() ?? null;
@@ -143,9 +157,21 @@ export function openArtworkViewer(
     img.style.borderRadius = '18px';
   });
 
+  function destroyImmediately(): void {
+    if (closing) return;
+    closing = true;
+    activeViewerCleanup = null;
+    window.removeEventListener('keydown', onKeyDown);
+    overlay.remove();
+    document.body.classList.remove('modal-open');
+  }
+
+  activeViewerCleanup = destroyImmediately;
+
   function close(): void {
     if (closing) return;
     closing = true;
+    activeViewerCleanup = null;
     window.removeEventListener('keydown', onKeyDown);
     overlay.classList.remove('is-magnified');
 

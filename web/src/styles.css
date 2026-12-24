@@ -65,17 +65,12 @@ body.modal-open {
 }
 
 #app {
-  --year-bar-h: 0px;
   position: relative;
   min-height: 100dvh;
   padding-top: env(safe-area-inset-top);
   padding-bottom: env(safe-area-inset-bottom);
   display: flex;
   flex-direction: column;
-}
-
-#app.has-year-bar {
-  --year-bar-h: 42px;
 }
 
 :focus-visible {
@@ -194,18 +189,64 @@ body.modal-open {
 /* Clean minimal top header */
 .top-chrome {
   position: relative;
-  z-index: 20;
+  z-index: 40;
   width: 100%;
   max-width: 1180px;
   margin: 0 auto;
-  padding: 12px 24px 2px;
+  padding: 12px 24px 4px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
 }
 
-.brand-stack {
+.brand-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 3px 6px 3px 2px;
+  border-radius: 14px;
+  text-decoration: none;
+  color: var(--ink);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+}
+
+.brand-link:hover {
+  opacity: 0.88;
+}
+
+.brand-link:active {
+  transform: scale(0.96);
+}
+
+.brand-icon-wrap {
+  width: 32px;
+  height: 32px;
+  padding: 3px;
+  border-radius: 9px;
+  overflow: hidden;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(155deg, var(--glass-accent-top) 0%, var(--glass-accent-bot) 100%);
+  color: var(--accent-fg);
+  box-shadow:
+    0 4px 12px -4px rgba(0, 0, 0, 0.24),
+    0 0 0 1px var(--surface-border),
+    inset 0 1px 1px var(--glass-accent-rim);
+}
+
+.brand-icon {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.brand-text-stack {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -213,29 +254,233 @@ body.modal-open {
   min-width: 0;
 }
 
-.brand-link {
-  display: inline-flex;
-  align-items: center;
-  text-decoration: none;
-  color: var(--ink);
-  white-space: nowrap;
-}
-
 .brand-title {
   font-family: var(--font-display);
   font-size: 18px;
   font-weight: 700;
   letter-spacing: 0.06em;
-  line-height: 1.25;
+  line-height: 1.2;
 }
 
 .today-lunar {
   font-size: 11px;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   color: var(--ink-soft);
   opacity: 0.78;
-  line-height: 1.2;
+  line-height: 1.15;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.header-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* Liquid Glass Dropdown Solar-Term Year Selector (scales cleanly from 2017 to 2030+) */
+.year-dropdown {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.year-dropdown-btn {
+  --gx: 50%;
+  --gy: 20%;
+  --gox: 50%;
+  --goy: 80%;
+  --g-active: 0;
+  --g-angle: 135deg;
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  height: 32px;
+  padding: 0 11px 0 13px;
+  border: 0;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: linear-gradient(158deg, var(--glass-clear-top) 0%, var(--seg-track) 100%);
+  -webkit-backdrop-filter: blur(28px) saturate(230%) brightness(1.06);
+  backdrop-filter: blur(28px) saturate(230%) brightness(1.06);
+  box-shadow:
+    var(--glass-shadow),
+    inset 0 1px 1px var(--glass-rim),
+    inset 0 -1px 2px var(--glass-caustic-soft);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 110ms ease, opacity 180ms ease;
+}
+
+.year-dropdown-btn::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background:
+    radial-gradient(90px circle at var(--gx) var(--gy), var(--glass-rim) 0%, transparent 72%),
+    linear-gradient(var(--g-angle), var(--glass-rim) 0%, var(--glass-rim-soft) 44%, var(--glass-caustic) 100%);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.year-dropdown-btn:active {
+  transform: scale(0.95);
+}
+
+.year-dropdown-btn[aria-busy='true'] {
+  opacity: 0.72;
+  animation: pillPulse 0.9s ease-in-out infinite;
+}
+
+.year-chevron {
+  flex-shrink: 0;
+  opacity: 0.72;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.year-dropdown.is-open .year-chevron {
+  transform: rotate(180deg);
+}
+
+.year-dropdown-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 70;
+  min-width: 158px;
+  max-height: min(312px, 54dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--surface-border) transparent;
+  padding: 6px;
+  border-radius: 18px;
+  background: linear-gradient(160deg, var(--surface-strong) 0%, var(--backdrop) 100%);
+  border: 1px solid var(--surface-border);
+  -webkit-backdrop-filter: blur(34px) saturate(210%);
+  backdrop-filter: blur(34px) saturate(210%);
+  box-shadow:
+    0 20px 44px -12px rgba(0, 0, 0, 0.26),
+    0 0 0 1px rgba(255, 255, 255, 0.08),
+    inset 0 1px 1px var(--glass-rim);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transform-origin: top right;
+  animation: dropdownReveal 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.year-dropdown-menu::-webkit-scrollbar {
+  width: 5px;
+}
+
+.year-dropdown-menu::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.year-dropdown-menu::-webkit-scrollbar-thumb {
+  background: var(--surface-border);
+  border-radius: 999px;
+}
+
+.year-dropdown-menu::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-faint);
+}
+
+.year-dropdown-menu[hidden] {
+  display: none;
+}
+
+@keyframes dropdownReveal {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.year-option {
+  width: 100%;
+  border: 0;
+  border-radius: 12px;
+  padding: 8px 11px;
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease, transform 90ms ease;
+}
+
+.year-option:hover,
+.year-option:focus-visible {
+  background: var(--accent-soft);
+  outline: none;
+}
+
+.year-option:active {
+  transform: scale(0.97);
+}
+
+.year-option.is-active {
+  background: linear-gradient(160deg, var(--glass-specular) 0%, var(--seg-thumb) 70%);
+  color: var(--ink);
+  font-weight: 700;
+  box-shadow:
+    0 2px 8px -3px rgba(0, 0, 0, 0.16),
+    inset 0 1px 1px var(--glass-rim);
+}
+
+.year-option-meta {
+  font-size: 11.5px;
+  color: var(--ink-soft);
+  font-weight: 500;
+}
+
+.year-option.is-active .year-option-meta {
+  color: var(--accent);
+}
+
+.year-error-hint {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 65;
+  padding: 5px 10px;
+  border-radius: 10px;
+  background: var(--surface-strong);
+  border: 1px solid var(--surface-border);
+  font-size: 11px;
+  color: var(--accent);
+  white-space: nowrap;
+  box-shadow: var(--glass-shadow);
+}
+
+.year-error-hint[hidden] {
+  display: none;
 }
 
 .scheme-control {
@@ -374,81 +619,6 @@ body.modal-open {
   justify-content: center;
 }
 
-/* Liquid Glass Horizontal Solar-Term Year Switcher (Approach B: 近一年 | 2026 | 2025 ...) */
-.year-switcher {
-  width: 100%;
-  max-width: min(760px, 100%);
-  padding: 2px 16px 4px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  flex-shrink: 0;
-}
-
-.year-switcher-track {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  padding: 3px;
-  border-radius: 999px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  background: linear-gradient(158deg, var(--glass-clear-top) 0%, var(--seg-track) 100%);
-  -webkit-backdrop-filter: blur(22px) saturate(210%);
-  backdrop-filter: blur(22px) saturate(210%);
-  box-shadow:
-    var(--glass-shadow),
-    inset 0 1px 1px var(--glass-rim);
-}
-
-.year-switcher-track::-webkit-scrollbar {
-  display: none;
-}
-
-.year-pill {
-  flex-shrink: 0;
-  height: 28px;
-  padding: 0 13px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--ink-soft);
-  font-family: inherit;
-  font-size: 12.5px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background 200ms ease,
-    color 180ms ease,
-    box-shadow 220ms ease,
-    transform 100ms ease;
-}
-
-.year-pill:hover {
-  color: var(--ink);
-}
-
-.year-pill:active {
-  transform: scale(0.94);
-}
-
-.year-pill.is-active {
-  background: linear-gradient(160deg, var(--glass-specular) 0%, var(--seg-thumb) 70%);
-  color: var(--ink);
-  box-shadow:
-    0 3px 10px -3px rgba(0, 0, 0, 0.2),
-    inset 0 1px 1px var(--glass-rim),
-    inset 0 -1px 1px var(--glass-caustic-soft);
-}
-
-.year-pill[aria-busy='true'] {
-  opacity: 0.72;
-  animation: pillPulse 0.9s ease-in-out infinite;
-}
-
 @keyframes pillPulse {
   0%,
   100% {
@@ -457,12 +627,6 @@ body.modal-open {
   50% {
     opacity: 1;
   }
-}
-
-.year-error-hint {
-  margin-top: 3px;
-  font-size: 11px;
-  color: var(--accent);
 }
 
 .gallery-skeleton {
@@ -483,7 +647,7 @@ body.modal-open {
 .carousel-stage {
   position: relative;
   width: 100%;
-  height: clamp(330px, calc(100dvh - 274px - var(--year-bar-h)), 660px);
+  height: clamp(320px, calc(100dvh - 286px), 656px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1445,45 +1609,54 @@ body.modal-open {
 
 /* Mobile-first responsive adaptations (360px - 640px phones) */
 @media (max-width: 640px) {
-  #app.has-year-bar {
-    --year-bar-h: 38px;
-  }
-
-  .year-switcher {
-    padding: 0 12px 4px;
-  }
-
-  .year-pill {
-    height: 26px;
-    padding: 0 11px;
-    font-size: 12px;
-  }
-
   .top-chrome {
-    padding: 10px 16px 2px;
+    padding: 8px 12px 2px;
+    gap: 6px;
+  }
+
+  .brand-link {
+    gap: 7px;
+    padding: 2px 2px 2px 0;
+  }
+
+  .brand-icon-wrap {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
   }
 
   .brand-title {
-    font-size: 16px;
+    font-size: 15.5px;
     letter-spacing: 0.04em;
   }
 
   .today-lunar {
-    font-size: 10.5px;
-    letter-spacing: 0.06em;
+    font-size: 10px;
+    letter-spacing: 0.03em;
+  }
+
+  .header-controls {
+    gap: 5px;
+  }
+
+  .year-dropdown-btn {
+    height: 32px;
+    padding: 0 8px 0 10px;
+    font-size: 11.5px;
+    gap: 4px;
   }
 
   .scheme-control {
-    --seg-w: 32px;
-    --seg-h: 28px;
+    --seg-w: 28px;
+    --seg-h: 26px;
   }
 
   .home-stage {
-    padding: 2px 0 8px;
+    padding: 2px 0 6px;
   }
 
   .carousel-stage {
-    height: clamp(290px, calc(100dvh - 258px - var(--year-bar-h)), 560px);
+    height: clamp(256px, calc(100dvh - 284px), 550px);
   }
 
   .gallery-card {
@@ -1592,6 +1765,8 @@ body.modal-open {
   .zoom-close,
   .caption-arrow,
   .scheme-control,
+  .year-dropdown-btn,
+  .year-dropdown-menu,
   .zoom-dock,
   .subpage-card,
   .gallery-card.is-locked {
@@ -1603,6 +1778,8 @@ body.modal-open {
   .zoom-close,
   .caption-arrow,
   .scheme-control,
+  .year-dropdown-btn,
+  .year-dropdown-menu,
   .zoom-dock,
   .subpage-card,
   .gallery-card.is-locked {
