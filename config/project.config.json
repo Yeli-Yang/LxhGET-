@@ -5,7 +5,7 @@
   "short_name": "小黑节气",
   "tagline": "每逢二十四节气，自动换上官方新图",
   "site_url": "https://lxh.yeliyang.cn",
-  "github_repo_url": "https://github.com/OWNER/LxhGET-",
+  "github_repo_url": "https://github.com/Yeli-Yang/LxhGET-",
   "android_application_id": "cn.yeliyang.lxhwallpaper",
   "cadence": "solar_terms",
   "retention_months": 12,
