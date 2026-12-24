@@ -178,8 +178,11 @@ export function mountCircularGallery(
   let target = opts.initialIndex;
   let velocity = 0;
   let rafId = 0;
+  let layoutRafId = 0;
   let lastTs = 0;
   let lastReportedIdx = -1;
+  let lastStageW = -1;
+  let lastStageH = -1;
 
   let dragging = false;
   let dragMoved = false;
@@ -332,6 +335,8 @@ export function mountCircularGallery(
   }
 
   function renderFrame(): void {
+    lastStageW = stageEl.clientWidth;
+    lastStageH = stageEl.clientHeight;
     const spacing = getSpacingPx();
     const baseIndex = Math.round(position);
 
@@ -605,6 +610,16 @@ export function mountCircularGallery(
 
   const onResize = () => renderFrame();
 
+  let resizeObserver: ResizeObserver | null = null;
+  if (typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(() => {
+      if (stageEl.clientWidth !== lastStageW || stageEl.clientHeight !== lastStageH) {
+        renderFrame();
+      }
+    });
+    resizeObserver.observe(stageEl);
+  }
+
   stageEl.addEventListener('pointerdown', onPointerDown);
   stageEl.addEventListener('pointermove', onPointerMove);
   stageEl.addEventListener('pointerup', onPointerUp);
@@ -614,11 +629,24 @@ export function mountCircularGallery(
   window.addEventListener('resize', onResize);
 
   renderFrame();
+  if (
+    (stageEl.clientWidth === 0 || stageEl.clientHeight === 0) &&
+    typeof requestAnimationFrame !== 'undefined'
+  ) {
+    layoutRafId = requestAnimationFrame(() => {
+      layoutRafId = 0;
+      if (stageEl.clientWidth !== lastStageW || stageEl.clientHeight !== lastStageH) {
+        renderFrame();
+      }
+    });
+  }
 
   return {
     step,
     destroy: () => {
       if (rafId) cancelAnimationFrame(rafId);
+      if (layoutRafId) cancelAnimationFrame(layoutRafId);
+      resizeObserver?.disconnect();
       stageEl.removeEventListener('pointerdown', onPointerDown);
       stageEl.removeEventListener('pointermove', onPointerMove);
       stageEl.removeEventListener('pointerup', onPointerUp);

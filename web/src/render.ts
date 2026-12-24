@@ -332,6 +332,8 @@ export class AppShell {
 
     const route = currentRoute();
     const main = el('main', route === 'home' ? 'home-stage' : 'subpage-stage');
+    // Attach main & footer to live DOM before mounting the carousel so stageEl has real layout dimensions on frame 1
+    this.root.append(main, this.buildFooter());
 
     if (route === 'android') {
       main.append(buildAndroidSubpage(this.manifest, this.config, () => navigateTo('home')));
@@ -340,11 +342,11 @@ export class AppShell {
     } else {
       this.renderHome(main, inApp);
     }
-
-    this.root.append(main, this.buildFooter());
   }
 
   private renderHome(main: HTMLElement, inApp: string | null): void {
+    let pendingCarouselMount: (() => void) | null = null;
+
     if (this.errorMsg) {
       const panel = el('div', 'empty-center');
       panel.append(
@@ -427,11 +429,13 @@ export class AppShell {
           }
         };
 
-        this.carousel = mountCircularGallery(stage, slots, {
-          initialIndex: startIdx,
-          onActiveChange: updateCaption,
-          onSelectCenter: (issue, imgEl) => openArtworkViewer(issue, imgEl),
-        });
+        pendingCarouselMount = () => {
+          this.carousel = mountCircularGallery(stage, slots, {
+            initialIndex: startIdx,
+            onActiveChange: updateCaption,
+            onSelectCenter: (issue, imgEl) => openArtworkViewer(issue, imgEl),
+          });
+        };
       }
     }
 
@@ -467,6 +471,7 @@ export class AppShell {
     dock.append(btnRow);
 
     main.append(dock);
+    pendingCarouselMount?.();
   }
 
   private buildFooter(): HTMLElement {
