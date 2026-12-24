@@ -22,27 +22,47 @@
         android:layout_height="match_parent"
         android:orientation="vertical">
 
-        <!-- Minimal translucent chrome: Serif brand on left, icon-only Liquid Glass A/Sun/Moon + Settings on right -->
+        <!-- Minimal translucent chrome: Serif brand + quiet today lunar date on left, icon-only Liquid Glass A/Sun/Moon + Settings on right -->
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="58dp"
+            android:layout_height="64dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingHorizontal="20dp">
 
-            <TextView
-                android:id="@+id/topTitle"
+            <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
+                android:layout_marginEnd="10dp"
                 android:layout_weight="1"
-                android:ellipsize="end"
-                android:fontFamily="serif"
-                android:letterSpacing="0.04"
-                android:maxLines="1"
-                android:text="@string/app_name"
-                android:textColor="@color/ink"
-                android:textSize="18sp"
-                android:textStyle="bold" />
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/topTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:fontFamily="serif"
+                    android:letterSpacing="0.04"
+                    android:maxLines="1"
+                    android:text="@string/app_name"
+                    android:textColor="@color/ink"
+                    android:textSize="18sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/topLunarDate"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:alpha="0.80"
+                    android:ellipsize="end"
+                    android:letterSpacing="0.06"
+                    android:maxLines="1"
+                    android:textColor="@color/ink_muted"
+                    android:textSize="11sp"
+                    android:visibility="gone" />
+            </LinearLayout>
 
             <!-- Icon-only Liquid Glass 3-mode segmented control: A | Sun | Moon -->
             <FrameLayout

@@ -82,6 +82,74 @@ export function getTodayCstIso(now: Date = new Date()): string {
   return formatIsoDateFromUtcMs(now.getTime() + CST_OFFSET_MS);
 }
 
+const HEAVENLY_STEMS = ['甲', '乙', '丙', '丁', '戊', '己', '庚', '辛', '壬', '癸'] as const;
+const EARTHLY_BRANCHES = ['子', '丑', '寅', '卯', '辰', '巳', '午', '未', '申', '酉', '戌', '亥'] as const;
+const LUNAR_MONTHS = ['正月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '冬月', '腊月'] as const;
+const LUNAR_DAY_DIGITS = ['十', '一', '二', '三', '四', '五', '六', '七', '八', '九'] as const;
+
+function formatLunarDayZh(day: number): string {
+  if (day === 10) return '初十';
+  if (day === 20) return '二十';
+  if (day === 30) return '三十';
+  if (day >= 1 && day <= 9) return `初${LUNAR_DAY_DIGITS[day]}`;
+  if (day >= 11 && day <= 19) return `十${LUNAR_DAY_DIGITS[day - 10]}`;
+  if (day >= 21 && day <= 29) return `廿${LUNAR_DAY_DIGITS[day - 20]}`;
+  return String(day);
+}
+
+function normalizeLunarMonthZh(rawMonth: string): string {
+  const isLeap = rawMonth.startsWith('闰');
+  const core = isLeap ? rawMonth.slice(1) : rawMonth;
+  const numMatch = core.match(/^(\d+)/);
+  let normalized = core;
+  if (numMatch) {
+    const idx = Number(numMatch[1]) - 1;
+    if (idx >= 0 && idx < 12) normalized = LUNAR_MONTHS[idx];
+  } else if (core === '一月') {
+    normalized = '正月';
+  } else if (core === '十一月') {
+    normalized = '冬月';
+  } else if (core === '十二月') {
+    normalized = '腊月';
+  }
+  return isLeap ? `闰${normalized}` : normalized;
+}
+
+/**
+ * Formats any instant in Beijing time (UTC+8) into traditional Chinese lunar calendar text,
+ * e.g. "丙午年冬月十六" or "乙巳年闰六月初一", with zero external dependencies.
+ */
+export function formatLunarDateCst(now: Date = new Date()): string {
+  try {
+    const fmt = new Intl.DateTimeFormat('zh-CN-u-ca-chinese', {
+      timeZone: 'Asia/Shanghai',
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+    });
+    const parts = fmt.formatToParts(now);
+    const findPart = (name: string): string =>
+      parts.find((p) => (p.type as string) === name)?.value ?? '';
+    let yearName = findPart('yearName');
+    const relatedYear = Number(findPart('relatedYear') || NaN);
+    if (!yearName && Number.isFinite(relatedYear)) {
+      const idx = (((relatedYear - 4) % 60) + 60) % 60;
+      yearName = `${HEAVENLY_STEMS[idx % 10]}${EARTHLY_BRANCHES[idx % 12]}`;
+    }
+
+    const rawMonth = findPart('month');
+    const rawDay = findPart('day');
+    if (!rawMonth || !rawDay) return '';
+
+    const monthZh = normalizeLunarMonthZh(rawMonth);
+    const dayNum = Number(rawDay);
+    const dayZh = Number.isFinite(dayNum) ? formatLunarDayZh(dayNum) : rawDay;
+    return yearName ? `${yearName}年${monthZh}${dayZh}` : `${monthZh}${dayZh}`;
+  } catch {
+    return '';
+  }
+}
+
 function parseIsoDayNumber(iso: string): number {
   const [y, m, d] = iso.split('-').map(Number);
   return Math.floor(Date.UTC(y, m - 1, d) / MS_PER_DAY);

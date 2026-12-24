@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildAnnualSolarSlots,
+  formatLunarDateCst,
   getYearSolarTerms,
 } from '../solarTerms';
 import { IssueItem } from '../api';
@@ -54,5 +55,14 @@ describe('2026 annual 24 solar term slots and countdown', () => {
     // Past unpublished term (e.g. 小寒 2026-01-05) marked as missing, non-clickable
     expect(slots[0].status).toBe('missing');
     expect(slots[0].issue).toBeNull();
+  });
+
+  it('formats Beijing time dates into traditional Chinese lunar calendar text', () => {
+    expect(formatLunarDateCst(new Date('2026-12-24T12:00:00+08:00'))).toBe('丙午年冬月十六');
+    expect(formatLunarDateCst(new Date('2026-12-22T12:00:00+08:00'))).toBe('丙午年冬月十四');
+    expect(formatLunarDateCst(new Date('2026-02-17T12:00:00+08:00'))).toBe('丙午年正月初一');
+    expect(formatLunarDateCst(new Date('2025-07-25T12:00:00+08:00'))).toBe('乙巳年闰六月初一');
+    expect(formatLunarDateCst(new Date('2026-02-26T12:00:00+08:00'))).toBe('丙午年正月初十');
+    expect(formatLunarDateCst(new Date('2026-03-08T12:00:00+08:00'))).toBe('丙午年正月二十');
   });
 });

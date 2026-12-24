@@ -28,6 +28,7 @@ import cn.yeliyang.lxhwallpaper.data.ManifestParser
 import cn.yeliyang.lxhwallpaper.databinding.ActivityMainBinding
 import cn.yeliyang.lxhwallpaper.domain.AppPalette
 import cn.yeliyang.lxhwallpaper.domain.ColorScheme
+import cn.yeliyang.lxhwallpaper.domain.LunarCalendar
 import cn.yeliyang.lxhwallpaper.domain.PaletteSeed
 import cn.yeliyang.lxhwallpaper.domain.PolarState
 import cn.yeliyang.lxhwallpaper.domain.PollScheduler
@@ -163,7 +164,8 @@ class MainActivity :
             }
         }
 
-        // Apply initial Liquid Glass palette immediately so frame 1 is styled cleanly
+        // Apply initial Liquid Glass palette & today's Chinese lunar date immediately
+        refreshTodayLunarDate()
         applyVisualTheme(animateThumb = false)
 
         lifecycleScope.launch {
@@ -187,11 +189,22 @@ class MainActivity :
 
     override fun onStart() {
         super.onStart()
+        refreshTodayLunarDate()
         if (schemeMode == SchemeMode.AUTO) {
             applyVisualTheme(animateThumb = false)
         }
         updateSettingsBadge()
         refreshManifest(allowForegroundAutoCatchUp = true)
+    }
+
+    private fun refreshTodayLunarDate() {
+        val lunar = LunarCalendar.formatTodayLunarCst()
+        if (lunar.isNotBlank()) {
+            binding.topLunarDate.text = "今日 · $lunar"
+            binding.topLunarDate.visibility = View.VISIBLE
+        } else {
+            binding.topLunarDate.visibility = View.GONE
+        }
     }
 
     private fun selectSchemeMode(mode: SchemeMode, announceAuto: Boolean) {
@@ -232,6 +245,7 @@ class MainActivity :
 
         // Top chrome typography + Liquid Glass [A | Sun | Moon] control + circular Liquid Glass settings button
         binding.topTitle.setTextColor(palette.ink)
+        binding.topLunarDate.setTextColor(palette.inkSoft)
         binding.schemeControl.background = LiquidGlassViewHelper.buildSegmentedTrack(this, palette)
         binding.schemeThumb.background = LiquidGlassViewHelper.buildSegmentedThumb(this, palette)
 

@@ -3,7 +3,7 @@ import { CarouselHandle, mountCircularGallery } from './carousel';
 import { ProjectConfig } from './config';
 import { installLiquidGlassPointerTracking } from './liquidGlass';
 import { buildAndroidSubpage, buildIosSubpage } from './pages';
-import { buildAnnualSolarSlots, GallerySlot, getTodayCstIso } from './solarTerms';
+import { buildAnnualSolarSlots, formatLunarDateCst, GallerySlot, getTodayCstIso } from './solarTerms';
 import {
   applyTheme,
   ColorScheme,
@@ -137,6 +137,11 @@ export class AppShell {
       }
     }
     this.syncSchemeControl();
+    const lunarEl = this.root.querySelector('.today-lunar');
+    if (lunarEl) {
+      const lunar = formatLunarDateCst();
+      lunarEl.textContent = lunar ? `今日 · ${lunar}` : '';
+    }
   }
 
   updateData(manifest: Manifest | null, errorMsg: string | null): void {
@@ -302,8 +307,9 @@ export class AppShell {
       this.root.append(notice);
     }
 
-    // Minimal clean header: typography brand on left (zero ugly icon), day/night toggle on right
+    // Minimal clean header: typography brand + quiet today lunar date on left, A/Sun/Moon pill on right
     const header = el('header', 'top-chrome');
+    const brandStack = el('div', 'brand-stack');
     const brand = el('a', 'brand-link');
     brand.href = '#/';
     brand.addEventListener('click', (ev) => {
@@ -311,9 +317,17 @@ export class AppShell {
       navigateTo('home');
     });
     brand.append(el('span', 'brand-title', this.config.display_name));
+    brandStack.append(brand);
+
+    const todayLunar = formatLunarDateCst();
+    if (todayLunar) {
+      const lunarEl = el('span', 'today-lunar', `今日 · ${todayLunar}`);
+      lunarEl.setAttribute('aria-label', `今日农历${todayLunar}`);
+      brandStack.append(lunarEl);
+    }
 
     const schemeControl = this.buildSchemeControl();
-    header.append(brand, schemeControl);
+    header.append(brandStack, schemeControl);
     this.root.append(header);
 
     const route = currentRoute();
