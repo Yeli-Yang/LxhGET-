@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  computeCardMetrics,
   computeCardPose,
+  computeCarouselSpacing,
   mountCircularGallery,
   projectMomentum,
   reconcilePoolSlots,
+  resolveReferenceAspect,
   wrapIndex,
 } from '../carousel';
 import type { GallerySlot } from '../solarTerms';
@@ -245,8 +248,8 @@ describe('circular coverflow carousel math', () => {
     });
 
     const card = stage.children[0].children[0];
-    // Before layout resolves, fallback stageH=400 gives maxH=344px
-    expect(card.style.height).toBe('344px');
+    // Before layout resolves, fallback stageH=400 gives maxH=376px
+    expect(card.style.height).toBe('376px');
 
     // Stage enters layout at 846x326 (e.g. 846x680 viewport where 48dvh = 326px)
     stage.clientWidth = 846;
@@ -256,12 +259,72 @@ describe('circular coverflow carousel math', () => {
       pendingRafs.shift()?.();
     }
 
-    // Must shrink automatically to round(326 * 0.86) = 280px so rounded corners are never clipped
-    expect(card.style.height).toBe('280px');
+    // Must shrink automatically to round(326 * 0.94) = 306px so rounded corners stay intact while maximizing legibility
+    expect(card.style.height).toBe('306px');
     expect(observers.length).toBe(1);
     expect(observers[0].observed).toContain(stage);
 
     handle.destroy();
     expect(observers[0].disconnected).toBe(true);
+  });
+
+  it('sizes 9:19 vertical wallpapers generously on desktop and mobile without overflowing stage height', () => {
+    const posterAspect = 1213 / 2560; // real 2026 Luo Xiaohei 1800x3800 poster ratio (~0.4738)
+
+    // Desktop 1440x900 (stage ~576px tall)
+    const desktop = computeCardMetrics(1440, 576, posterAspect);
+    expect(desktop.height).toBeGreaterThanOrEqual(530);
+    expect(desktop.height).toBeLessThan(576);
+    expect(desktop.width).toBeGreaterThanOrEqual(250);
+
+    // Mobile 390x844 (stage ~532px tall)
+    const mobile = computeCardMetrics(390, 532, posterAspect);
+    expect(mobile.height).toBeGreaterThanOrEqual(495);
+    expect(mobile.height).toBeLessThan(532);
+    expect(mobile.width).toBeGreaterThanOrEqual(235);
+
+    // Compact laptop / 846x680 (stage ~435px tall)
+    const laptop = computeCardMetrics(846, 435, posterAspect);
+    expect(laptop.height).toBeGreaterThanOrEqual(400);
+    expect(laptop.height).toBeLessThan(435);
+    expect(laptop.width).toBeGreaterThanOrEqual(190);
+  });
+
+  it('matches locked placeholder aspect ratio to published artworks and keeps tight spacing for tall posters', () => {
+    const posterIssue = {
+      id: '2026-12-22-dongzhi',
+      date: '2026-12-22',
+      title: '冬至',
+      tags: { term_key: 'dongzhi' },
+      rev: 1,
+      published_at: '2026-12-22T00:00:00Z',
+      source_credit: '官方',
+      source_url: null,
+      subject_box: { x: 0.2, y: 0.2, w: 0.6, h: 0.6 },
+      thumb: { url: '/t.webp', w: 303, h: 640, mime: 'image/webp', size_bytes: 1, sha256: 'a' },
+      display: { url: '/d.jpg', w: 1213, h: 2560, mime: 'image/jpeg', size_bytes: 1, sha256: 'b' },
+      orig: { url: '/o.jpg', w: 1800, h: 3800, mime: 'image/jpeg', size_bytes: 1, sha256: 'c' },
+    };
+
+    const slots: GallerySlot[] = [
+      { key: 'dongzhi', title: '冬至', date: '2026-12-22', status: 'published', daysUntil: 0, termIndex: 24, issue: posterIssue },
+      { key: 'xiaohan', title: '小寒', date: '2027-01-05', status: 'upcoming', daysUntil: 12, termIndex: 1, issue: null },
+    ];
+
+    const refAspect = resolveReferenceAspect(slots);
+    expect(refAspect).toBeCloseTo(1213 / 2560, 3);
+
+    // Empty catalog falls back to 3:4
+    expect(resolveReferenceAspect([slots[1]])).toBeCloseTo(0.75, 3);
+
+    // Spacing for 256px-wide poster on 1440px desktop stays cozy (~260px) instead of 340px desert gap
+    const desktopSpacing = computeCarouselSpacing(1440, 256);
+    expect(desktopSpacing).toBeLessThanOrEqual(280);
+    expect(desktopSpacing).toBeGreaterThanOrEqual(235);
+
+    // Spacing on 390px mobile gives generous side-card peeks (~213px)
+    const mobileSpacing = computeCarouselSpacing(390, 237);
+    expect(mobileSpacing).toBeLessThanOrEqual(230);
+    expect(mobileSpacing).toBeGreaterThanOrEqual(195);
   });
 });

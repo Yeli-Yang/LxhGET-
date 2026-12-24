@@ -180,7 +180,7 @@ body.modal-open {
   width: 100%;
   max-width: 1180px;
   margin: 0 auto;
-  padding: 16px 24px 4px;
+  padding: 12px 24px 2px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -342,21 +342,24 @@ body.modal-open {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 6px 0 18px;
+  padding: 2px 0 10px;
 }
 
 /* Circular 3D Coverflow Gallery */
 .gallery-showcase {
   width: 100%;
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
 }
 
 .carousel-stage {
   position: relative;
   width: 100%;
-  height: clamp(310px, 48dvh, 470px);
+  height: clamp(360px, calc(100dvh - 274px), 680px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -518,7 +521,7 @@ body.modal-open {
 
 .slot-ph-title {
   font-family: var(--font-display);
-  font-size: clamp(1.85rem, 3.6vw, 2.5rem);
+  font-size: clamp(1.55rem, 3.2vw, 2.3rem);
   font-weight: 700;
   letter-spacing: 0.1em;
   color: var(--ink);
@@ -553,7 +556,7 @@ body.modal-open {
 
 /* Active artwork minimalist caption with flanking arrows */
 .active-caption {
-  margin-top: 8px;
+  margin-top: 4px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -659,14 +662,14 @@ body.modal-open {
   margin: 0;
   min-width: 112px;
   font-family: var(--font-display);
-  font-size: clamp(1.75rem, 3.2vw, 2.35rem);
+  font-size: clamp(1.55rem, 2.8vw, 2.15rem);
   font-weight: 700;
   letter-spacing: 0.06em;
   line-height: 1.2;
 }
 
 .caption-meta-line {
-  margin-top: 5px;
+  margin-top: 3px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -687,7 +690,7 @@ body.modal-open {
 
 /* Direct symmetrical two-button dock */
 .client-dock {
-  margin-top: 22px;
+  margin-top: 12px;
   padding: 0 20px;
   display: flex;
   justify-content: center;
@@ -706,7 +709,7 @@ body.modal-open {
 
 .dock-btn {
   min-width: 214px;
-  height: 48px;
+  height: 46px;
   padding: 0 26px;
   border-radius: 999px;
   font-size: 15px;
@@ -913,54 +916,59 @@ body.modal-open {
 }
 
 .zoom-dock-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
 }
 
 .zoom-layout {
   position: relative;
   z-index: 205;
-  width: 100%;
-  max-width: 920px;
-  max-height: calc(100dvh - 40px);
+  width: auto;
+  max-width: min(94vw, 1180px);
+  height: calc(100dvh - 40px);
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  gap: 16px;
+  justify-content: center;
+  gap: clamp(22px, 3.2vw, 44px);
 }
 
 .zoom-stage {
-  width: 100%;
+  flex: 0 1 auto;
+  height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
 .zoom-img {
-  max-width: min(88vw, 760px);
-  max-height: 68dvh;
+  max-width: min(64vw, 780px);
+  max-height: 90dvh;
   width: auto;
   height: auto;
   object-fit: contain;
   border-radius: 18px;
   box-shadow: var(--card-shadow);
   will-change: transform;
+  cursor: zoom-in;
 }
 
 .zoom-dock {
-  width: min(100%, 660px);
-  padding: 16px 22px;
-  border-radius: 20px;
+  width: min(300px, 30vw);
+  flex-shrink: 0;
+  padding: 20px 22px;
+  border-radius: 22px;
   background: var(--surface);
   border: 1px solid var(--surface-border);
   backdrop-filter: blur(24px) saturate(160%);
   box-shadow: inset 0 1px 0 var(--surface-highlight);
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
   justify-content: space-between;
   gap: 18px;
-  flex-wrap: wrap;
   opacity: 0;
   transform: translateY(10px);
   transition: opacity 280ms ease 110ms, transform 340ms cubic-bezier(0.22, 1, 0.36, 1) 90ms;
@@ -969,6 +977,44 @@ body.modal-open {
 .zoom-overlay.is-open .zoom-dock {
   opacity: 1;
   transform: translateY(0);
+}
+
+.zoom-overlay.is-magnified {
+  align-items: flex-start;
+  justify-content: center;
+  overflow: auto;
+  padding: 24px 16px;
+}
+
+.zoom-overlay.is-magnified .zoom-layout {
+  height: auto;
+  max-height: none;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.zoom-overlay.is-magnified .zoom-stage {
+  height: auto;
+  flex: none;
+}
+
+.zoom-overlay.is-magnified .zoom-img {
+  max-width: min(92vw, 820px);
+  max-height: none;
+  width: min(92vw, 680px);
+  height: auto;
+  cursor: zoom-out;
+}
+
+.zoom-overlay.is-magnified .zoom-dock {
+  width: min(92vw, 520px);
+  flex-direction: row;
+  align-items: center;
+}
+
+.zoom-overlay.is-magnified .zoom-dock-actions {
+  flex-direction: row;
+  width: auto;
 }
 
 .zoom-title {
@@ -1174,7 +1220,7 @@ body.modal-open {
   width: 100%;
   max-width: 1180px;
   margin: auto auto 0;
-  padding: 14px 24px 18px;
+  padding: 10px 24px 12px;
   border-top: 1px solid var(--surface-border);
   text-align: center;
 }
@@ -1210,10 +1256,72 @@ body.modal-open {
   line-height: 1.5;
 }
 
+/* Tablet/narrow zoom viewer: stack artwork full-height above compact glass dock */
+@media (max-width: 767px) {
+  .zoom-overlay {
+    padding: 12px 14px;
+    align-items: stretch;
+  }
+
+  .zoom-layout {
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .zoom-stage {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    height: auto;
+  }
+
+  .zoom-img {
+    max-width: 100%;
+    max-height: 100%;
+    border-radius: 14px;
+  }
+
+  .zoom-dock {
+    width: 100%;
+    padding: 12px 14px;
+    border-radius: 18px;
+    gap: 10px;
+  }
+
+  .zoom-dock-actions {
+    flex-direction: row;
+    width: 100%;
+  }
+
+  .zoom-download {
+    flex: 1;
+    height: 44px;
+  }
+
+  .zoom-close {
+    height: 44px;
+    padding: 0 18px;
+  }
+
+  .zoom-overlay.is-magnified .zoom-dock {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .zoom-overlay.is-magnified .zoom-dock-actions {
+    width: 100%;
+  }
+}
+
 /* Mobile-first responsive adaptations (360px - 640px phones) */
 @media (max-width: 640px) {
   .top-chrome {
-    padding: 12px 18px 2px;
+    padding: 10px 16px 2px;
   }
 
   .brand-title {
@@ -1232,11 +1340,11 @@ body.modal-open {
   }
 
   .home-stage {
-    padding: 4px 0 12px;
+    padding: 2px 0 8px;
   }
 
   .carousel-stage {
-    height: clamp(280px, 44dvh, 380px);
+    height: clamp(390px, 63dvh, 560px);
   }
 
   .gallery-card {
@@ -1244,7 +1352,7 @@ body.modal-open {
   }
 
   .active-caption {
-    margin-top: 6px;
+    margin-top: 2px;
   }
 
   .caption-row {
@@ -1252,36 +1360,39 @@ body.modal-open {
   }
 
   .caption-arrow {
-    width: 40px;
-    height: 40px;
-    font-size: 22px;
+    width: 38px;
+    height: 38px;
+    font-size: 21px;
   }
 
   .active-title {
-    min-width: 96px;
-    font-size: 1.65rem;
+    min-width: 92px;
+    font-size: 1.5rem;
   }
 
   .client-dock {
-    margin-top: 18px;
-    padding: 0 20px;
+    margin-top: 10px;
+    padding: 0 14px;
   }
 
   .dock-buttons {
-    flex-direction: column;
+    flex-direction: row;
+    flex-wrap: nowrap;
     gap: 10px;
   }
 
   .dock-btn {
-    width: 100%;
-    max-width: 340px;
+    flex: 1 1 0;
+    width: auto;
+    max-width: none;
     min-width: 0;
-    height: 48px;
-    font-size: 15px;
+    height: 44px;
+    padding: 0 10px;
+    font-size: 13px;
   }
 
   .quiet-footer {
-    padding: 12px 18px 16px;
+    padding: 8px 14px 10px;
   }
 
   .footer-nav {
@@ -1290,49 +1401,6 @@ body.modal-open {
 
   .footer-copyright {
     font-size: 11px;
-  }
-
-  /* Mobile zoom viewer sheet: artwork dead-center above bottom glass dock */
-  .zoom-overlay {
-    padding: 16px;
-    align-items: stretch;
-  }
-
-  .zoom-layout {
-    height: 100%;
-    max-height: none;
-    justify-content: space-between;
-    gap: 14px;
-  }
-
-  .zoom-stage {
-    flex: 1;
-    min-height: 0;
-  }
-
-  .zoom-img {
-    max-width: 92vw;
-    max-height: 60dvh;
-    border-radius: 14px;
-  }
-
-  .zoom-dock {
-    padding: 14px 16px;
-    border-radius: 18px;
-    gap: 12px;
-  }
-
-  .zoom-dock-actions {
-    width: 100%;
-  }
-
-  .zoom-download {
-    flex: 1;
-    height: 46px;
-  }
-
-  .zoom-close {
-    height: 46px;
   }
 
   /* Mobile secondary pages */
@@ -1354,6 +1422,12 @@ body.modal-open {
     width: 100%;
     min-width: 0;
     height: 46px;
+  }
+}
+
+@media (max-width: 340px) {
+  .dock-buttons {
+    flex-wrap: wrap;
   }
 }
 

@@ -10,6 +10,61 @@ export interface CardPose {
   zIndex: number;
 }
 
+export interface CardMetrics {
+  width: number;
+  height: number;
+}
+
+/**
+ * Computes the dominant published artwork aspect ratio so locked/upcoming
+ * placeholder slots harmonize with real artworks instead of dwarfing narrow posters.
+ */
+export function resolveReferenceAspect(items: readonly GallerySlot[]): number {
+  const published = items
+    .filter((it) => it.issue)
+    .map((it) => it.issue!.display.w / Math.max(1, it.issue!.display.h))
+    .sort((a, b) => a - b);
+  if (published.length === 0) return 0.75;
+  return published[Math.floor(published.length / 2)];
+}
+
+/**
+ * Sizes a gallery card to fill the carousel stage generously (94% height fill)
+ * without ever overflowing stage bounds or slicing rounded corners.
+ */
+export function computeCardMetrics(stageW: number, stageH: number, aspect: number): CardMetrics {
+  const safeH = stageH > 0 ? stageH : 400;
+  const safeW = stageW > 0 ? stageW : 1000;
+  const maxH = Math.max(220, Math.round(safeH * 0.94));
+  const maxW =
+    safeW < 640
+      ? Math.round(Math.min(safeW * 0.78, 340))
+      : Math.round(Math.min(safeW * 0.42, 480));
+
+  let cardH = maxH;
+  let cardW = cardH * aspect;
+  if (cardW > maxW) {
+    cardW = maxW;
+    cardH = cardW / aspect;
+  }
+  return {
+    width: Math.round(cardW),
+    height: Math.round(cardH),
+  };
+}
+
+/**
+ * Adapts horizontal carousel step spacing to the actual rendered card width
+ * so tall 9:19 posters stay cozily grouped while wide artworks never collide.
+ */
+export function computeCarouselSpacing(stageW: number, referenceCardW: number): number {
+  const safeW = stageW > 0 ? stageW : 1000;
+  if (safeW < 520) {
+    return Math.max(175, Math.min(Math.round(safeW * 0.68), Math.round(referenceCardW * 0.9)));
+  }
+  return Math.max(185, Math.min(Math.round(safeW * 0.3), Math.round(referenceCardW * 1.02)));
+}
+
 export function wrapIndex(index: number, length: number): number {
   if (length <= 0) return 0;
   return ((index % length) + length) % length;
@@ -192,12 +247,15 @@ export function mountCircularGallery(
   let downLogicalIndex: number | null = null;
   const history: Array<{ x: number; t: number }> = [];
 
+  const referenceAspect = resolveReferenceAspect(items);
+
   function getSpacingPx(): number {
-    const w = stageEl.clientWidth || 1000;
-    if (w < 460) return Math.max(210, Math.round(w * 0.68));
-    if (w < 640) return Math.round(w * 0.56);
-    if (w < 920) return Math.round(w * 0.39);
-    return Math.min(340, Math.round(w * 0.29));
+    const refMetrics = computeCardMetrics(
+      stageEl.clientWidth,
+      stageEl.clientHeight,
+      referenceAspect,
+    );
+    return computeCarouselSpacing(stageEl.clientWidth, refMetrics.width);
   }
 
   function getBestLoadedImg(view: SlotView): HTMLImageElement | null {
@@ -219,27 +277,14 @@ export function mountCircularGallery(
   }
 
   function applyCardAspectFrame(view: SlotView, item: GallerySlot): void {
-    const stageH = stageEl.clientHeight || 400;
-    const stageW = stageEl.clientWidth || 1000;
-    const maxH = Math.max(220, Math.round(stageH * 0.86));
-    const maxW =
-      stageW < 600
-        ? Math.round(Math.min(stageW * 0.72, 300))
-        : Math.round(Math.min(stageW * 0.34, 380));
-
-    // Published artwork uses true aspect ratio; reserved empty solar-term slots use 3:4 portrait mat
     const aspect = item.issue
       ? item.issue.display.w / Math.max(1, item.issue.display.h)
-      : 0.75;
-
-    let cardH = maxH;
-    let cardW = cardH * aspect;
-    if (cardW > maxW) {
-      cardW = maxW;
-      cardH = cardW / aspect;
-    }
-    const rw = Math.round(cardW);
-    const rh = Math.round(cardH);
+      : referenceAspect;
+    const { width: rw, height: rh } = computeCardMetrics(
+      stageEl.clientWidth,
+      stageEl.clientHeight,
+      aspect,
+    );
     view.el.style.width = `${rw}px`;
     view.el.style.height = `${rh}px`;
     view.el.style.marginLeft = `${Math.round(-rw / 2)}px`;

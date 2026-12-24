@@ -39,6 +39,7 @@ export function openArtworkViewer(
   const img = document.createElement('img');
   img.className = 'zoom-img';
   img.alt = `${issue.title} 高清大图`;
+  img.title = '点击放大查看细节';
   img.width = issue.display.w;
   img.height = issue.display.h;
   // Show already-decoded source frame immediately so FLIP zoom never flashes empty before display loads
@@ -55,6 +56,14 @@ export function openArtworkViewer(
     };
     hiRes.src = issue.display.url;
   }
+  img.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    const magnified = overlay.classList.toggle('is-magnified');
+    img.title = magnified ? '点击还原视图' : '点击放大查看细节';
+    if (!magnified) {
+      overlay.scrollTop = 0;
+    }
+  });
   stage.append(img);
 
   // Clean info bar: prominent title + original download CTA; muted secondary metadata
@@ -138,6 +147,7 @@ export function openArtworkViewer(
     if (closing) return;
     closing = true;
     window.removeEventListener('keydown', onKeyDown);
+    overlay.classList.remove('is-magnified');
 
     const liveSourceRect = sourceImgEl?.getBoundingClientRect() ?? sourceRect;
     const targetRect = img.getBoundingClientRect();
