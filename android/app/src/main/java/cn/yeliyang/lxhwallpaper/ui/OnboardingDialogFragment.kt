@@ -2,12 +2,12 @@ package cn.yeliyang.lxhwallpaper.ui
 
 import android.Manifest
 import android.app.Dialog
-import android.graphics.Color
-import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
+import android.view.Window
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.DialogFragment
 import androidx.lifecycle.lifecycleScope
@@ -17,7 +17,6 @@ import cn.yeliyang.lxhwallpaper.domain.SchemeMode
 import cn.yeliyang.lxhwallpaper.domain.ThemeEngine
 import cn.yeliyang.lxhwallpaper.domain.WallpaperTarget
 import cn.yeliyang.lxhwallpaper.wallpaper.KeepAliveHelper
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.launch
 
 class OnboardingDialogFragment : DialogFragment() {
@@ -54,14 +53,25 @@ class OnboardingDialogFragment : DialogFragment() {
     }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
-        _binding = DialogOnboardingBinding.inflate(LayoutInflater.from(requireContext()))
-        setupViews()
-        val dialog = MaterialAlertDialogBuilder(requireContext())
-            .setView(binding.root)
-            .setCancelable(false)
-            .create()
-        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-        LiquidGlassViewHelper.enableWindowGlassBlur(dialog.window)
+        val ctx = requireContext()
+        _binding = DialogOnboardingBinding.inflate(LayoutInflater.from(ctx))
+        val palette = (activity as? MainActivity)?.currentPalette()
+            ?: ThemeEngine.buildPalette(
+                ThemeEngine.DEFAULT_SEED,
+                ThemeEngine.resolveSchemeForMode(SchemeMode.AUTO),
+            )
+        setupViews(palette)
+
+        val dialog = Dialog(ctx)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.setContentView(binding.root)
+        dialog.setCancelable(false)
+        dialog.setCanceledOnTouchOutside(false)
+        dialog.window?.let { win ->
+            win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            win.setBackgroundDrawable(LiquidGlassViewHelper.buildDialogWindowBackground(ctx, palette))
+            LiquidGlassViewHelper.enableWindowGlassBlur(win, blurRadiusPx = 72, dimAmount = 0.30f)
+        }
         return dialog
     }
 
@@ -75,72 +85,39 @@ class OnboardingDialogFragment : DialogFragment() {
         _binding = null
     }
 
-    private fun setupViews() {
+    private fun setupViews(palette: cn.yeliyang.lxhwallpaper.domain.AppPalette) {
         val ctx = requireContext()
         val app = ctx.applicationContext as LxhApp
         val profile = KeepAliveHelper.currentProfile()
-        val palette = (activity as? MainActivity)?.currentPalette()
-            ?: ThemeEngine.buildPalette(
-                ThemeEngine.DEFAULT_SEED,
-                ThemeEngine.resolveSchemeForMode(SchemeMode.AUTO),
-            )
 
-        // Apply unified Liquid Glass aesthetic matching current Day/Night palette
-        binding.onboardingRoot.background = LiquidGlassViewHelper.buildSheetBackground(
-            ctx,
-            palette,
-            topRadiusDp = 26f,
-            allCorners = true,
-        )
+        // Let the dialog window's own rounded translucent glass + Android 12+ live blur shine cleanly
+        binding.onboardingRoot.background = null
+        binding.tvOnboardingEyebrow.background = LiquidGlassViewHelper.buildPillBadge(ctx, palette.accentSoft)
+        binding.tvOnboardingEyebrow.setTextColor(palette.accent)
         binding.tvOnboardingTitle.setTextColor(palette.ink)
         binding.tvOnboardingDesc.setTextColor(palette.inkSoft)
         binding.tvStep1Heading.setTextColor(palette.ink)
         binding.tvStep2Heading.setTextColor(palette.ink)
 
-        binding.cardStep1.background = LiquidGlassViewHelper.buildGlassSurface(
-            ctx,
-            palette,
-            cornerRadiusDp = 16f,
-            customBg = palette.bg,
-        )
+        binding.cardStep1.background = LiquidGlassViewHelper.buildInnerGlassCard(ctx, palette, cornerRadiusDp = 18f)
         LiquidGlassViewHelper.styleRadio(binding.rbBoth, palette)
         LiquidGlassViewHelper.styleRadio(binding.rbLock, palette)
         LiquidGlassViewHelper.styleRadio(binding.rbHome, palette)
         LiquidGlassViewHelper.styleSwitch(binding.swAutoUpdate, palette)
 
-        binding.rowNotif.background = LiquidGlassViewHelper.buildGlassSurface(
-            ctx,
-            palette,
-            cornerRadiusDp = 16f,
-            customBg = palette.bg,
-        )
+        binding.rowNotif.background = LiquidGlassViewHelper.buildInnerGlassCard(ctx, palette, cornerRadiusDp = 16f)
         binding.tvNotifTitle.setTextColor(palette.ink)
         binding.tvNotifDesc.setTextColor(palette.inkSoft)
 
-        binding.rowBattery.background = LiquidGlassViewHelper.buildGlassSurface(
-            ctx,
-            palette,
-            cornerRadiusDp = 16f,
-            customBg = palette.bg,
-        )
+        binding.rowBattery.background = LiquidGlassViewHelper.buildInnerGlassCard(ctx, palette, cornerRadiusDp = 16f)
         binding.tvBatteryTitle.setTextColor(palette.ink)
         binding.tvBatteryDesc.setTextColor(palette.inkSoft)
 
-        binding.rowHibernation.background = LiquidGlassViewHelper.buildGlassSurface(
-            ctx,
-            palette,
-            cornerRadiusDp = 16f,
-            customBg = palette.bg,
-        )
+        binding.rowHibernation.background = LiquidGlassViewHelper.buildInnerGlassCard(ctx, palette, cornerRadiusDp = 16f)
         binding.tvHibernationTitle.setTextColor(palette.ink)
         binding.tvHibernationDesc.setTextColor(palette.inkSoft)
 
-        binding.rowOemAutostart.background = LiquidGlassViewHelper.buildGlassSurface(
-            ctx,
-            palette,
-            cornerRadiusDp = 16f,
-            customBg = palette.bg,
-        )
+        binding.rowOemAutostart.background = LiquidGlassViewHelper.buildInnerGlassCard(ctx, palette, cornerRadiusDp = 16f)
         binding.tvOemTitle.setTextColor(palette.ink)
         binding.tvOemDesc.setTextColor(palette.inkSoft)
 
@@ -174,7 +151,7 @@ class OnboardingDialogFragment : DialogFragment() {
             }
         }
 
-        if (KeepAliveHelper.supportsAppHibernationCheck()) {
+        if (KeepAliveHelper.shouldShowHibernationStep()) {
             binding.rowHibernation.visibility = View.VISIBLE
             binding.btnGrantHibernation.setOnClickListener {
                 KeepAliveHelper.launchUnusedAppRestrictionsSettings(ctx)
@@ -217,7 +194,7 @@ class OnboardingDialogFragment : DialogFragment() {
         binding.btnGrantBattery.isEnabled = !batteryOk
         binding.btnGrantBattery.alpha = if (batteryOk) 0.55f else 1f
 
-        if (KeepAliveHelper.supportsAppHibernationCheck()) {
+        if (KeepAliveHelper.shouldShowHibernationStep()) {
             val hibernationOk = KeepAliveHelper.isAppHibernationExempt(ctx)
             binding.btnGrantHibernation.text = if (hibernationOk) "已关闭" else "去关闭"
             binding.btnGrantHibernation.isEnabled = !hibernationOk

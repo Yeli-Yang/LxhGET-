@@ -20,12 +20,19 @@
             android:layout_gravity="center_horizontal"
             android:layout_marginBottom="16dp" />
 
-        <ImageView
-            android:id="@+id/detailImage"
+        <FrameLayout
+            android:id="@+id/detailImageFrame"
             android:layout_width="match_parent"
-            android:layout_height="340dp"
-            android:contentDescription="节气壁纸大图"
-            android:scaleType="fitCenter" />
+            android:layout_height="440dp"
+            android:padding="6dp">
+
+            <ImageView
+                android:id="@+id/detailImage"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="节气壁纸大图"
+                android:scaleType="fitCenter" />
+        </FrameLayout>
 
         <TextView
             android:id="@+id/detailTitle"

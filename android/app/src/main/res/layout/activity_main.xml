@@ -181,7 +181,7 @@
                         android:textSize="13sp"
                         android:visibility="gone" />
 
-                    <!-- Optional APK update glass banner -->
+                    <!-- Optional APK update glass banner with inline download progress -->
                     <LinearLayout
                         android:id="@+id/updateBanner"
                         android:layout_width="match_parent"
@@ -195,13 +195,32 @@
                             android:id="@+id/updateBannerText"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
+                            android:lineSpacingMultiplier="1.25"
                             android:textSize="14sp"
                             android:textStyle="bold" />
+
+                        <ProgressBar
+                            android:id="@+id/updateProgressBar"
+                            style="?android:attr/progressBarStyleHorizontal"
+                            android:layout_width="match_parent"
+                            android:layout_height="6dp"
+                            android:layout_marginTop="10dp"
+                            android:max="100"
+                            android:visibility="gone" />
+
+                        <TextView
+                            android:id="@+id/updateProgressText"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:textSize="12sp"
+                            android:visibility="gone" />
 
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="12dp"
+                            android:gravity="center_vertical"
                             android:orientation="horizontal">
 
                             <cn.yeliyang.lxhwallpaper.ui.LiquidGlassButton
@@ -209,8 +228,8 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="38dp"
                                 android:minWidth="0dp"
-                                android:paddingHorizontal="16dp"
-                                android:text="前往官网下载"
+                                android:paddingHorizontal="18dp"
+                                android:text="立即更新"
                                 android:textSize="13sp"
                                 android:textStyle="bold" />
 
@@ -369,7 +388,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="28dp"
-                        android:layout_marginBottom="12dp"
+                        android:layout_marginBottom="10dp"
                         android:gravity="center_vertical"
                         android:orientation="horizontal"
                         android:paddingHorizontal="4dp">
@@ -395,6 +414,25 @@
                             android:textSize="12sp"
                             android:visibility="gone" />
                     </LinearLayout>
+
+                    <!-- Horizontal Liquid Glass solar-term year switcher (shown only when >= 2 years) -->
+                    <HorizontalScrollView
+                        android:id="@+id/yearSwitcherScroll"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="12dp"
+                        android:overScrollMode="never"
+                        android:scrollbars="none"
+                        android:visibility="gone">
+
+                        <LinearLayout
+                            android:id="@+id/yearSwitcherTrack"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal"
+                            android:padding="3dp" />
+                    </HorizontalScrollView>
 
                     <!-- Clean 2-column vertical Photo Library grid (NOT horizontal carousel) -->
                     <androidx.recyclerview.widget.RecyclerView

@@ -53,11 +53,11 @@ class IssueDetailBottomSheet : BottomSheetDialogFragment() {
                 ThemeEngine.resolveSchemeForMode(SchemeMode.AUTO),
             )
 
-        LiquidGlassViewHelper.enableWindowGlassBlur(dialog?.window)
+        LiquidGlassViewHelper.enableWindowGlassBlur(dialog?.window, blurRadiusPx = 72, dimAmount = 0.30f)
         binding.detailSheetRoot.background = LiquidGlassViewHelper.buildSheetBackground(ctx, palette)
         binding.detailHandle.background = LiquidGlassViewHelper.buildPillBadge(ctx, palette.surfaceBorder)
-        LiquidGlassViewHelper.clipRoundedCorners(binding.detailImage, 18f)
-        binding.detailImage.setBackgroundColor(palette.bg)
+        binding.detailImageFrame.background = LiquidGlassViewHelper.buildInnerGlassCard(ctx, palette, cornerRadiusDp = 22f)
+        LiquidGlassViewHelper.clipRoundedCorners(binding.detailImage, 16f)
 
         binding.detailTitle.text = item.title
         binding.detailTitle.setTextColor(palette.ink)

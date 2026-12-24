@@ -10,6 +10,8 @@ export interface ProjectConfig {
   cadence: 'solar_terms' | 'none';
   retention_months: number;
   max_issues: number;
+  archive_all_years?: boolean;
+  year_grouping?: 'solar_term_year' | 'calendar_year';
   source_default_credit: string;
   copyright_notice: string;
   signing_cert_sha256: string;

@@ -327,4 +327,81 @@ describe('circular coverflow carousel math', () => {
     expect(mobileSpacing).toBeLessThanOrEqual(230);
     expect(mobileSpacing).toBeGreaterThanOrEqual(195);
   });
+
+  it('prioritizes center hero image loading and defers far invisible slots and neighbor display upgrades', () => {
+    Object.defineProperty(globalThis, 'window', {
+      value: {
+        matchMedia: () => ({ matches: false }),
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      },
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, 'document', {
+      value: {
+        createElement: (tag: string) => makeFakeElement(tag),
+      },
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, 'ResizeObserver', {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    });
+
+    const stage = makeFakeElement('div');
+    stage.clientWidth = 1440;
+    stage.clientHeight = 580;
+
+    const slots: GallerySlot[] = Array.from({ length: 10 }, (_, idx) => ({
+      key: `term-${idx}`,
+      title: `节气${idx}`,
+      date: `2026-01-${String(idx + 1).padStart(2, '0')}`,
+      status: 'published',
+      daysUntil: 0,
+      termIndex: idx + 1,
+      issue: {
+        id: `2026-01-${String(idx + 1).padStart(2, '0')}-t${idx}`,
+        date: `2026-01-${String(idx + 1).padStart(2, '0')}`,
+        title: `节气${idx}`,
+        tags: { term_key: `term-${idx}` },
+        rev: 1,
+        published_at: '2026-01-01T00:00:00Z',
+        source_credit: '官方',
+        source_url: null,
+        subject_box: { x: 0.2, y: 0.2, w: 0.6, h: 0.6 },
+        thumb: { url: `/assets/issues/t${idx}/thumb.12345678.webp`, w: 303, h: 640, mime: 'image/webp', size_bytes: 100, sha256: 'a'.repeat(64) },
+        display: { url: `/assets/issues/t${idx}/display.12345678.jpg`, w: 1213, h: 2560, mime: 'image/jpeg', size_bytes: 500, sha256: 'b'.repeat(64) },
+        orig: { url: `/assets/issues/t${idx}/orig.12345678.jpg`, w: 1800, h: 3800, mime: 'image/jpeg', size_bytes: 900, sha256: 'c'.repeat(64) },
+      },
+    }));
+
+    const handle = mountCircularGallery(stage as unknown as HTMLElement, slots, {
+      initialIndex: 5,
+      onActiveChange: () => {},
+      onSelectCenter: () => {},
+    });
+
+    const cards = stage.children[0].children;
+    const centerCard = cards.find((c) => Number(c.dataset.logicalIndex) === 5)!;
+    const neighborCard = cards.find((c) => Number(c.dataset.logicalIndex) === 6)!;
+    const farEdgeCard = cards.find((c) => Number(c.dataset.logicalIndex) === 8)!;
+
+    // Center thumb loads immediately with fetchPriority="high"
+    expect(centerCard.children[0].src).toContain('/t5/thumb.');
+    expect(centerCard.children[0].getAttribute('fetchpriority')).toBe('high');
+
+    // Neighbor thumb loads with low priority, and its heavy display.jpg MUST NOT compete with initial center load
+    expect(neighborCard.children[0].src).toContain('/t6/thumb.');
+    expect(neighborCard.children[0].getAttribute('fetchpriority')).toBe('low');
+    expect(neighborCard.children[1].src).toBe('');
+
+    // Far invisible edge slot (|d| === 3, opacity 0) MUST NOT load any image until scrolled closer
+    expect(farEdgeCard.children[0].src).toBe('');
+    expect(farEdgeCard.children[1].src).toBe('');
+
+    handle.destroy();
+  });
 });

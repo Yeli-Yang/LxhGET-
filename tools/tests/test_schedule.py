@@ -1,7 +1,12 @@
 from datetime import date
 import pytest
 
-from lxh_tool.schedule import compute_next_expected, get_solar_term_by_key
+from lxh_tool.schedule import (
+    compute_next_expected,
+    current_solar_term_year,
+    get_solar_term_by_key,
+    solar_term_year_for_issue,
+)
 
 
 def test_next_expected_cross_year_dongzhi_to_xiaohan():
@@ -75,3 +80,24 @@ def test_next_expected_keeps_delayed_term_while_inside_window():
     )
     assert after_win is not None
     assert after_win["date"] == "2027-01-05"
+
+
+def test_solar_term_year_boundaries_lichun_to_next_dahan():
+    # Official Luo Xiaohei series year runs Lichun (Feb) -> next Jan Dahan
+    assert solar_term_year_for_issue(date(2026, 2, 4), "lichun") == 2026
+    assert solar_term_year_for_issue(date(2026, 12, 22), "dongzhi") == 2026
+    assert solar_term_year_for_issue(date(2027, 1, 5), "xiaohan") == 2026
+    assert solar_term_year_for_issue(date(2027, 1, 20), "dahan") == 2026
+    assert solar_term_year_for_issue(date(2027, 2, 4), "lichun") == 2027
+
+    # Fallback without term_key uses exact CST Lichun boundary
+    assert solar_term_year_for_issue(date(2027, 2, 3), None) == 2026
+    assert solar_term_year_for_issue(date(2027, 2, 4), None) == 2027
+
+    # Calendar year grouping mode keeps literal Gregorian year
+    assert solar_term_year_for_issue(date(2027, 1, 5), "xiaohan", grouping="calendar_year") == 2027
+
+    # Current solar-term year helper
+    assert current_solar_term_year(date(2026, 12, 25)) == 2026
+    assert current_solar_term_year(date(2027, 1, 25)) == 2026
+    assert current_solar_term_year(date(2027, 2, 4)) == 2027

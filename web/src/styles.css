@@ -65,12 +65,17 @@ body.modal-open {
 }
 
 #app {
+  --year-bar-h: 0px;
   position: relative;
   min-height: 100dvh;
   padding-top: env(safe-area-inset-top);
   padding-bottom: env(safe-area-inset-bottom);
   display: flex;
   flex-direction: column;
+}
+
+#app.has-year-bar {
+  --year-bar-h: 42px;
 }
 
 :focus-visible {
@@ -108,36 +113,49 @@ body.modal-open {
   filter: blur(22px) saturate(185%) brightness(0.76);
 }
 
+/* Zero-filter multi-stop radial orbs (identical soft glow without 82px GPU blur overhead) */
 .ambient-orb {
   position: absolute;
   border-radius: 50%;
-  filter: blur(82px);
   transition: background 700ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .orb-a {
-  width: min(760px, 94vw);
-  height: min(600px, 76vw);
-  top: -120px;
+  width: min(920px, 118vw);
+  height: min(740px, 94vw);
+  top: -190px;
   left: 50%;
   transform: translateX(-50%);
-  background: radial-gradient(circle, var(--bg-glow-1) 0%, transparent 72%);
+  background: radial-gradient(
+    circle,
+    var(--bg-glow-1) 0%,
+    var(--bg-glow-1) 18%,
+    transparent 68%
+  );
 }
 
 .orb-b {
-  width: min(560px, 76vw);
-  height: min(420px, 60vw);
-  bottom: 2%;
-  right: 6%;
-  background: radial-gradient(circle, var(--bg-glow-2) 0%, transparent 72%);
+  width: min(720px, 96vw);
+  height: min(560px, 78vw);
+  bottom: -6%;
+  right: -2%;
+  background: radial-gradient(
+    circle,
+    var(--bg-glow-2) 0%,
+    transparent 66%
+  );
 }
 
 .orb-c {
-  width: min(520px, 78vw);
-  height: min(300px, 46vw);
-  bottom: 10%;
-  left: 16%;
-  background: radial-gradient(circle, var(--bg-glow-3) 0%, transparent 72%);
+  width: min(680px, 96vw);
+  height: min(440px, 62vw);
+  bottom: 2%;
+  left: 8%;
+  background: radial-gradient(
+    circle,
+    var(--bg-glow-3) 0%,
+    transparent 66%
+  );
 }
 
 /* Slim floating in-app browser & notice pills */
@@ -356,10 +374,116 @@ body.modal-open {
   justify-content: center;
 }
 
+/* Liquid Glass Horizontal Solar-Term Year Switcher (Approach B: 近一年 | 2026 | 2025 ...) */
+.year-switcher {
+  width: 100%;
+  max-width: min(760px, 100%);
+  padding: 2px 16px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.year-switcher-track {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px;
+  border-radius: 999px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: linear-gradient(158deg, var(--glass-clear-top) 0%, var(--seg-track) 100%);
+  -webkit-backdrop-filter: blur(22px) saturate(210%);
+  backdrop-filter: blur(22px) saturate(210%);
+  box-shadow:
+    var(--glass-shadow),
+    inset 0 1px 1px var(--glass-rim);
+}
+
+.year-switcher-track::-webkit-scrollbar {
+  display: none;
+}
+
+.year-pill {
+  flex-shrink: 0;
+  height: 28px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 200ms ease,
+    color 180ms ease,
+    box-shadow 220ms ease,
+    transform 100ms ease;
+}
+
+.year-pill:hover {
+  color: var(--ink);
+}
+
+.year-pill:active {
+  transform: scale(0.94);
+}
+
+.year-pill.is-active {
+  background: linear-gradient(160deg, var(--glass-specular) 0%, var(--seg-thumb) 70%);
+  color: var(--ink);
+  box-shadow:
+    0 3px 10px -3px rgba(0, 0, 0, 0.2),
+    inset 0 1px 1px var(--glass-rim),
+    inset 0 -1px 1px var(--glass-caustic-soft);
+}
+
+.year-pill[aria-busy='true'] {
+  opacity: 0.72;
+  animation: pillPulse 0.9s ease-in-out infinite;
+}
+
+@keyframes pillPulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.year-error-hint {
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--accent);
+}
+
+.gallery-skeleton {
+  width: 220px;
+  height: min(460px, 86%);
+  border-radius: 22px;
+  border: 1px solid var(--surface-border);
+  background: linear-gradient(
+    120deg,
+    var(--surface) 25%,
+    var(--surface-strong) 50%,
+    var(--surface) 75%
+  );
+  background-size: 220% 100%;
+  animation: cardShimmer 1.4s ease-in-out infinite;
+}
+
 .carousel-stage {
   position: relative;
   width: 100%;
-  height: clamp(360px, calc(100dvh - 274px), 680px);
+  height: clamp(330px, calc(100dvh - 274px - var(--year-bar-h)), 660px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -395,6 +519,7 @@ body.modal-open {
   background: var(--surface-strong);
   box-shadow: var(--card-shadow-side);
   border: 1px solid var(--surface-highlight);
+  contain: layout style;
   will-change: transform, opacity;
   cursor: pointer;
 }
@@ -1320,6 +1445,20 @@ body.modal-open {
 
 /* Mobile-first responsive adaptations (360px - 640px phones) */
 @media (max-width: 640px) {
+  #app.has-year-bar {
+    --year-bar-h: 38px;
+  }
+
+  .year-switcher {
+    padding: 0 12px 4px;
+  }
+
+  .year-pill {
+    height: 26px;
+    padding: 0 11px;
+    font-size: 12px;
+  }
+
   .top-chrome {
     padding: 10px 16px 2px;
   }
@@ -1344,7 +1483,7 @@ body.modal-open {
   }
 
   .carousel-stage {
-    height: clamp(320px, calc(100dvh - 258px), 580px);
+    height: clamp(290px, calc(100dvh - 258px - var(--year-bar-h)), 560px);
   }
 
   .gallery-card {

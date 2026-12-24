@@ -2,11 +2,17 @@ package cn.yeliyang.lxhwallpaper.ui
 
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -19,12 +25,17 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import cn.yeliyang.lxhwallpaper.BuildConfig
 import cn.yeliyang.lxhwallpaper.LxhApp
+import cn.yeliyang.lxhwallpaper.data.ApkDownloadResult
+import cn.yeliyang.lxhwallpaper.data.AppRelease
+import cn.yeliyang.lxhwallpaper.data.AppUpdater
+import cn.yeliyang.lxhwallpaper.data.ArchiveYearEntry
 import cn.yeliyang.lxhwallpaper.data.ImageFetchResult
 import cn.yeliyang.lxhwallpaper.data.IssueItem
 import cn.yeliyang.lxhwallpaper.data.LastSyncStatus
 import cn.yeliyang.lxhwallpaper.data.Manifest
 import cn.yeliyang.lxhwallpaper.data.ManifestFetchResult
 import cn.yeliyang.lxhwallpaper.data.ManifestParser
+import cn.yeliyang.lxhwallpaper.data.YearArchiveFetchResult
 import cn.yeliyang.lxhwallpaper.databinding.ActivityMainBinding
 import cn.yeliyang.lxhwallpaper.domain.AppPalette
 import cn.yeliyang.lxhwallpaper.domain.ColorScheme
@@ -38,10 +49,11 @@ import cn.yeliyang.lxhwallpaper.domain.SyncDecision
 import cn.yeliyang.lxhwallpaper.domain.ThemeEngine
 import cn.yeliyang.lxhwallpaper.domain.WallpaperTarget
 import cn.yeliyang.lxhwallpaper.wallpaper.GallerySaver
-import cn.yeliyang.lxhwallpaper.wallpaper.KeepAliveHelper
 import cn.yeliyang.lxhwallpaper.wallpaper.WallpaperApplyResult
 import coil.load
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.Instant
 
@@ -56,8 +68,14 @@ class MainActivity :
     private lateinit var adapter: GalleryAdapter
 
     private var currentManifest: Manifest? = null
+    private var selectedArchiveYear: Int? = null // null = "近一年"
+    private var activeGalleryIssues: List<IssueItem> = emptyList()
+    private var yearSwitchSeq: Int = 0
+
     private var pendingSafSourceFile: File? = null
     private var isApplyingWallpaper: Boolean = false
+    private var isDownloadingUpdate: Boolean = false
+    private var pendingInstallApkFile: File? = null
 
     private var schemeMode: SchemeMode = SchemeMode.AUTO
     private var paletteSeed: PaletteSeed = ThemeEngine.DEFAULT_SEED
@@ -95,6 +113,9 @@ class MainActivity :
             insets
         }
         app = application as LxhApp
+
+        // Keep top-right settings icon clean with no unexplained permanent dot
+        binding.settingsDot.visibility = View.GONE
 
         // Rounded artwork frame + tap hero to inspect full artwork sheet
         LiquidGlassViewHelper.clipRoundedCorners(binding.heroImage, 18f)
@@ -135,7 +156,8 @@ class MainActivity :
         }
 
         binding.btnUpdateDownload.setOnClickListener {
-            openExternalUrl(BuildConfig.SITE_URL)
+            val rel = currentManifest?.appRelease ?: return@setOnClickListener
+            startInAppUpdate(rel)
         }
 
         binding.btnUpdateDismiss.setOnClickListener {
@@ -193,8 +215,16 @@ class MainActivity :
         if (schemeMode == SchemeMode.AUTO) {
             applyVisualTheme(animateThumb = false)
         }
-        updateSettingsBadge()
         refreshManifest(allowForegroundAutoCatchUp = true)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val pendingApk = pendingInstallApkFile
+        if (pendingApk != null && pendingApk.exists() && AppUpdater.canRequestPackageInstalls(this)) {
+            pendingInstallApkFile = null
+            launchApkInstaller(pendingApk)
+        }
     }
 
     private fun refreshTodayLunarDate() {
@@ -229,13 +259,11 @@ class MainActivity :
         val palette = ThemeEngine.buildPalette(paletteSeed, resolvedScheme)
         activePalette = palette
 
-        // Edge-to-edge system bar icon polarity matching Day / Night
         val isLight = palette.scheme == ColorScheme.DAY
         val insetsController = WindowInsetsControllerCompat(window, window.decorView)
         insetsController.isAppearanceLightStatusBars = isLight
         insetsController.isAppearanceLightNavigationBars = isLight
 
-        // Ambient artwork-tinted radial backdrop + real GPU Gaussian-blurred artwork wash
         binding.ambientBackdrop.background = LiquidGlassViewHelper.buildAmbientBackdrop(palette)
         latestArtworkBitmap?.let { bmp ->
             LiquidGlassViewHelper.applyArtworkGaussianWash(binding.ambientArtWash, bmp, palette.scheme)
@@ -243,7 +271,6 @@ class MainActivity :
         binding.swipeRefresh.setColorSchemeColors(palette.accent)
         binding.swipeRefresh.setProgressBackgroundColorSchemeColor(palette.surfaceStrong)
 
-        // Top chrome typography + Liquid Glass [A | Sun | Moon] control + circular Liquid Glass settings button
         binding.topTitle.setTextColor(palette.ink)
         binding.topLunarDate.setTextColor(palette.inkSoft)
         binding.schemeControl.background = LiquidGlassViewHelper.buildSegmentedTrack(this, palette)
@@ -282,9 +309,8 @@ class MainActivity :
             cornerRadiusDp = 999f,
         )
         ImageViewCompat.setImageTintList(binding.btnSettings, ColorStateList.valueOf(palette.ink))
-        binding.settingsDot.background = LiquidGlassViewHelper.buildPillBadge(this, palette.accent)
+        binding.settingsDot.visibility = View.GONE
 
-        // Optional banners
         binding.noticeBanner.background = LiquidGlassViewHelper.buildGlassSurface(
             this,
             palette,
@@ -300,6 +326,9 @@ class MainActivity :
             strong = true,
         )
         binding.updateBannerText.setTextColor(palette.ink)
+        binding.updateProgressBar.progressTintList = ColorStateList.valueOf(palette.accent)
+        binding.updateProgressBar.progressBackgroundTintList = ColorStateList.valueOf(palette.surfaceBorder)
+        binding.updateProgressText.setTextColor(palette.inkSoft)
         binding.btnUpdateDownload.applyLiquidStyle(palette, accent = true)
         binding.btnUpdateDismiss.setTextColor(palette.inkSoft)
 
@@ -314,7 +343,6 @@ class MainActivity :
         binding.btnStatusRetry.applyLiquidStyle(palette, accent = false)
         binding.btnStatusOpenWeb.setTextColor(palette.warnInk)
 
-        // Featured latest hero frosted glass card + Liquid Glass CTA buttons
         binding.heroContainer.background = LiquidGlassViewHelper.buildGlassSurface(
             this,
             palette,
@@ -334,7 +362,6 @@ class MainActivity :
         binding.btnApplyLatest.applyLiquidStyle(palette, accent = true)
         binding.btnSaveLatestOrig.applyLiquidStyle(palette, accent = false)
 
-        // Vertical Photo Library header + cards
         binding.galleryHeading.setTextColor(palette.ink)
         binding.galleryCount.background = LiquidGlassViewHelper.buildPillBadge(
             this,
@@ -342,7 +369,165 @@ class MainActivity :
             palette.surfaceBorder,
         )
         binding.galleryCount.setTextColor(palette.inkSoft)
+        binding.yearSwitcherTrack.background = LiquidGlassViewHelper.buildSegmentedTrack(this, palette)
+        renderYearSwitcher(currentManifest?.archiveYears.orEmpty())
         adapter.updateStyle(palette, currentManifest?.latestIssue()?.id)
+    }
+
+    private fun renderYearSwitcher(archiveYears: List<ArchiveYearEntry>) {
+        if (archiveYears.size < 2) {
+            binding.yearSwitcherScroll.visibility = View.GONE
+            binding.yearSwitcherTrack.removeAllViews()
+            return
+        }
+        binding.yearSwitcherScroll.visibility = View.VISIBLE
+        binding.yearSwitcherTrack.removeAllViews()
+
+        val palette = activePalette
+        val padH = LiquidGlassViewHelper.dpInt(this, 14f)
+        val padV = LiquidGlassViewHelper.dpInt(this, 6f)
+        val gapPx = LiquidGlassViewHelper.dpInt(this, 4f)
+
+        fun addPill(label: String, year: Int?, isFirst: Boolean) {
+            val selected = selectedArchiveYear == year
+            val tv = TextView(this).apply {
+                text = label
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setPadding(padH, padV, padH, padV)
+                setTextColor(if (selected) palette.ink else palette.inkSoft)
+                background = LiquidGlassViewHelper.buildYearPillDrawable(this@MainActivity, palette, selected)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    if (!isFirst) marginStart = gapPx
+                }
+                setOnClickListener { selectArchiveYear(year) }
+            }
+            LiquidGlassViewHelper.attachLiquidPressFeedback(tv, pressScale = 0.94f)
+            binding.yearSwitcherTrack.addView(tv)
+        }
+
+        addPill("近一年", null, isFirst = true)
+        for (entry in archiveYears) {
+            addPill(entry.label, entry.year, isFirst = false)
+        }
+    }
+
+    private fun selectArchiveYear(year: Int?) {
+        val manifest = currentManifest ?: return
+        if (year == selectedArchiveYear) return
+
+        if (year == null) {
+            yearSwitchSeq++
+            selectedArchiveYear = null
+            activeGalleryIssues = manifest.issues
+            renderYearSwitcher(manifest.archiveYears)
+            updateGalleryDisplay(manifest.issues, manifest.latestIssue()?.id)
+            return
+        }
+
+        val entry = manifest.archiveYears.firstOrNull { it.year == year } ?: return
+        val reqSeq = ++yearSwitchSeq
+        selectedArchiveYear = year
+        renderYearSwitcher(manifest.archiveYears)
+
+        lifecycleScope.launch {
+            when (val res = app.manifestRepository.fetchYearArchive(entry)) {
+                is YearArchiveFetchResult.Success -> {
+                    if (reqSeq != yearSwitchSeq) return@launch
+                    activeGalleryIssues = res.archive.issues
+                    updateGalleryDisplay(res.archive.issues, manifest.latestIssue()?.id)
+                }
+                else -> {
+                    if (reqSeq != yearSwitchSeq) return@launch
+                    selectedArchiveYear = null
+                    activeGalleryIssues = manifest.issues
+                    renderYearSwitcher(manifest.archiveYears)
+                    toast("加载 ${entry.label} 年归档失败，请稍后重试")
+                }
+            }
+        }
+    }
+
+    private fun updateGalleryDisplay(issues: List<IssueItem>, latestId: String?) {
+        binding.galleryCount.text = "共 ${issues.size} 期"
+        binding.galleryCount.visibility = if (issues.isNotEmpty()) View.VISIBLE else View.GONE
+        adapter.updateStyle(activePalette, latestId)
+        adapter.submitList(issues)
+    }
+
+    private fun startInAppUpdate(release: AppRelease) {
+        if (isDownloadingUpdate) return
+        isDownloadingUpdate = true
+        binding.btnUpdateDownload.isEnabled = false
+        binding.btnUpdateDownload.text = "下载中…"
+        binding.updateProgressBar.visibility = View.VISIBLE
+        binding.updateProgressBar.isIndeterminate = false
+        binding.updateProgressBar.progress = 0
+        binding.updateProgressText.visibility = View.VISIBLE
+        binding.updateProgressText.text = "正在下载 v${release.versionName}…"
+
+        lifecycleScope.launch {
+            try {
+                val res = app.appUpdater.downloadVerifiedApk(release) { done, total ->
+                    val pct = if (total > 0L) ((done * 100L) / total).toInt().coerceIn(0, 100) else 0
+                    val doneMb = done / (1024.0 * 1024.0)
+                    val totalMb = (if (total > 0L) total else release.sizeBytes) / (1024.0 * 1024.0)
+                    runOnUiThread {
+                        binding.updateProgressBar.progress = pct
+                        binding.updateProgressText.text = String.format(
+                            java.util.Locale.US,
+                            "下载中 %d%%（%.2f / %.2f MB）· 自动校验 SHA-256",
+                            pct,
+                            doneMb,
+                            totalMb,
+                        )
+                    }
+                }
+                when (res) {
+                    is ApkDownloadResult.Success -> {
+                        binding.updateProgressBar.progress = 100
+                        binding.updateProgressText.text = "SHA-256 校验通过，正在调起安装…"
+                        if (AppUpdater.canRequestPackageInstalls(this@MainActivity)) {
+                            launchApkInstaller(res.file)
+                        } else {
+                            pendingInstallApkFile = res.file
+                            toast("请开启「允许安装来自此来源的应用」，返回后将自动安装")
+                            runCatching {
+                                startActivity(AppUpdater.createUnknownSourcesSettingsIntent(this@MainActivity))
+                            }.onFailure {
+                                openExternalUrl(BuildConfig.SITE_URL)
+                            }
+                        }
+                    }
+                    is ApkDownloadResult.ShaMismatch -> {
+                        binding.updateProgressText.text = "安装包 SHA-256 校验未通过，已拦截安装"
+                        toast("校验失败，已取消安装；可前往官网核对")
+                    }
+                    else -> {
+                        binding.updateProgressText.text = "下载失败，请检查网络或前往官网下载"
+                        toast("下载更新失败，正在为你打开官网…")
+                        openExternalUrl(BuildConfig.SITE_URL)
+                    }
+                }
+            } finally {
+                isDownloadingUpdate = false
+                binding.btnUpdateDownload.isEnabled = true
+                binding.btnUpdateDownload.text = "立即更新"
+            }
+        }
+    }
+
+    private fun launchApkInstaller(apkFile: File) {
+        runCatching {
+            startActivity(AppUpdater.createInstallApkIntent(this, apkFile))
+        }.onFailure {
+            toast("无法拉起系统安装器，请前往官网下载")
+            openExternalUrl(BuildConfig.SITE_URL)
+        }
     }
 
     private fun openIssueDetail(issue: IssueItem) {
@@ -370,7 +555,6 @@ class MainActivity :
                 anchorLatest = anchor,
                 pendingSaveOnlyAnchor = pendingSaveOnly,
             )
-            updateSettingsBadge()
             rearmScheduleFromCurrentManifest()
 
             if (applyImmediately) {
@@ -394,25 +578,32 @@ class MainActivity :
     }
 
     override fun onSettingsChanged() {
-        updateSettingsBadge()
         lifecycleScope.launch {
             rearmScheduleFromCurrentManifest()
             currentManifest?.let { renderManifest(it) }
         }
     }
 
-    private fun updateSettingsBadge() {
+    override fun onCheckUpdateRequested() {
+        toast("正在检查最新版本…")
         lifecycleScope.launch {
-            val s = app.prefs.current()
-            val profile = KeepAliveHelper.currentProfile()
-            val summary = KeepAliveHelper.summarizeChecklist(
-                notificationsGranted = KeepAliveHelper.isNotificationsGranted(this@MainActivity),
-                batteryOptimizationIgnored = KeepAliveHelper.isBatteryOptimizationIgnored(this@MainActivity),
-                requiresOemAutostart = profile.requiresOemAutostartStep,
-                oemAutostartVisited = s.oemAutostartVisited,
-                hibernationExempt = KeepAliveHelper.isAppHibernationExempt(this@MainActivity),
-            )
-            binding.settingsDot.visibility = if (s.autoUpdate && !summary.allReady) View.VISIBLE else View.GONE
+            when (val res = app.manifestRepository.fetchManifest()) {
+                is ManifestFetchResult.Success -> {
+                    currentManifest = res.manifest
+                    app.prefs.cacheManifest(res.rawJson)
+                    renderManifest(res.manifest)
+                    val rel = res.manifest.appRelease
+                    if (rel != null && rel.versionCode > BuildConfig.VERSION_CODE) {
+                        binding.updateBannerText.text =
+                            "发现新版本 v${rel.versionName}：${rel.notes.ifBlank { "优化体验与兼容性" }}"
+                        binding.updateBanner.visibility = View.VISIBLE
+                        startInAppUpdate(rel)
+                    } else {
+                        toast("当前已是最新版本 v${BuildConfig.VERSION_NAME}")
+                    }
+                }
+                else -> toast("检查更新失败，请稍后重试")
+            }
         }
     }
 
@@ -490,9 +681,10 @@ class MainActivity :
             val settings = app.prefs.current()
             val rel = manifest.appRelease
             if (rel != null && rel.versionCode > BuildConfig.VERSION_CODE && rel.versionCode != settings.dismissedUpdateVersionCode) {
-                binding.updateBannerText.text = "发现新版本 v${rel.versionName}：${rel.notes.ifBlank { "优化体验与兼容性" }}"
+                binding.updateBannerText.text =
+                    "发现新版本 v${rel.versionName}：${rel.notes.ifBlank { "优化体验与兼容性" }}"
                 binding.updateBanner.visibility = View.VISIBLE
-            } else {
+            } else if (!isDownloadingUpdate) {
                 binding.updateBanner.visibility = View.GONE
             }
 
@@ -502,9 +694,18 @@ class MainActivity :
                 binding.heroLatestBadge.visibility = View.GONE
                 binding.heroMeta.text = "官方发布新节气图后将自动显示在这里"
                 binding.heroSyncInfo.visibility = View.GONE
+                binding.yearSwitcherScroll.visibility = View.GONE
                 binding.galleryCount.visibility = View.GONE
                 adapter.submitList(emptyList())
                 return@launch
+            }
+
+            // Apply build-time precomputed palette immediately before image decode finishes
+            latest.palette?.let { precomputed ->
+                if (precomputed != paletteSeed) {
+                    paletteSeed = precomputed
+                    applyVisualTheme(animateThumb = false)
+                }
             }
 
             val heroUrl = "${BuildConfig.SITE_URL.trimEnd('/')}${latest.display.url}"
@@ -516,7 +717,9 @@ class MainActivity :
                         val bmp = (result.drawable as? BitmapDrawable)?.bitmap
                         if (bmp != null) {
                             latestArtworkBitmap = bmp
-                            paletteSeed = LiquidGlassViewHelper.extractSeedFromBitmap(bmp)
+                            if (latest.palette == null) {
+                                paletteSeed = LiquidGlassViewHelper.extractSeedFromBitmap(bmp)
+                            }
                             applyVisualTheme(animateThumb = false)
                         }
                     },
@@ -532,10 +735,18 @@ class MainActivity :
             binding.heroSyncInfo.text = if (settings.autoUpdate) "自动同步已开启 · $nextStr" else "自动同步已关闭"
             binding.heroSyncInfo.visibility = View.VISIBLE
 
-            binding.galleryCount.text = "共 ${manifest.issues.size} 期"
-            binding.galleryCount.visibility = if (manifest.issues.isNotEmpty()) View.VISIBLE else View.GONE
-            adapter.updateStyle(activePalette, latest.id)
-            adapter.submitList(manifest.issues)
+            // Keep selected historical year valid across manifest refresh, otherwise show "近一年"
+            val yearStillValid = selectedArchiveYear != null &&
+                manifest.archiveYears.any { it.year == selectedArchiveYear }
+            if (!yearStillValid) {
+                selectedArchiveYear = null
+                activeGalleryIssues = manifest.issues
+            }
+            renderYearSwitcher(manifest.archiveYears)
+            updateGalleryDisplay(
+                if (selectedArchiveYear == null) manifest.issues else activeGalleryIssues,
+                latest.id,
+            )
         }
     }
 

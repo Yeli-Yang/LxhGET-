@@ -10,6 +10,8 @@
   "cadence": "solar_terms",
   "retention_months": 12,
   "max_issues": 24,
+  "archive_all_years": true,
+  "year_grouping": "solar_term_year",
   "poll": {
     "window_interval_min": 45,
     "idle_interval_hours": 24,

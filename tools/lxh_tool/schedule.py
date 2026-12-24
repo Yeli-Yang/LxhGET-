@@ -49,6 +49,36 @@ def get_solar_term_by_key(term_key: str) -> dict[str, Any] | None:
     return _TERM_BY_KEY.get(term_key.strip().lower())
 
 
+def _lichun_cst_date(year: int) -> date:
+    """Return exact Beijing (CST) calendar date of Lichun for a Gregorian year."""
+    dt_utc = _solve_term_utc(year, 315.0, 2, 4)
+    return dt_utc.astimezone(CST).date()
+
+
+def current_solar_term_year(today_cst: date | None = None) -> int:
+    """Return the active official solar-term series year (Lichun -> next year's Dahan)."""
+    anchor = today_cst or datetime.now(CST).date()
+    if anchor < _lichun_cst_date(anchor.year):
+        return anchor.year - 1
+    return anchor.year
+
+
+def solar_term_year_for_issue(
+    issue_date: date,
+    term_key: str | None = None,
+    grouping: str = "solar_term_year",
+) -> int:
+    """Classify an issue into its official solar-term series year (or Gregorian year)."""
+    if grouping == "calendar_year":
+        return issue_date.year
+    norm_key = term_key.strip().lower() if isinstance(term_key, str) else ""
+    if norm_key in ("xiaohan", "dahan"):
+        return issue_date.year - 1
+    if norm_key and norm_key in _TERM_BY_KEY:
+        return issue_date.year
+    return issue_date.year - 1 if issue_date < _lichun_cst_date(issue_date.year) else issue_date.year
+
+
 def _apparent_solar_longitude_deg(dt_utc: datetime) -> float:
     """Jean Meeus low-precision apparent solar ecliptic longitude (~0.01 deg accuracy)."""
     days = (dt_utc - _J2000_UTC).total_seconds() / 86400.0

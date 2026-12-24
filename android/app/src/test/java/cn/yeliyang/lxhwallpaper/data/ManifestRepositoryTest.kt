@@ -157,4 +157,92 @@ class ManifestRepositoryTest {
             cacheDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun parsesArchiveYearsAndPaletteAndVerifiesYearArchiveSha256() = runTest {
+        val yearBody = """
+            {
+              "schema_version": 1,
+              "year": 2025,
+              "grouping": "solar_term_year",
+              "issues": [
+                {
+                  "id": "2025-12-21-dongzhi",
+                  "date": "2025-12-21",
+                  "title": "冬至",
+                  "tags": {"term_key": "dongzhi"},
+                  "rev": 1,
+                  "published_at": "2025-12-21T09:00:00Z",
+                  "source_credit": "官方",
+                  "source_url": null,
+                  "subject_box": {"x": 0.3, "y": 0.3, "w": 0.4, "h": 0.4},
+                  "thumb": {"url": "/assets/issues/2025-12-21-dongzhi/thumb.12345678.webp", "w": 640, "h": 640, "mime": "image/webp", "size_bytes": 1200, "sha256": "${"a".repeat(64)}"},
+                  "display": {"url": "/assets/issues/2025-12-21-dongzhi/display.12345678.jpg", "w": 2000, "h": 2000, "mime": "image/jpeg", "size_bytes": 8000, "sha256": "${"b".repeat(64)}"},
+                  "orig": {"url": "/assets/issues/2025-12-21-dongzhi/orig.12345678.png", "w": 2000, "h": 2000, "mime": "image/png", "size_bytes": 12000, "sha256": "${"c".repeat(64)}"},
+                  "palette": {"ambient_hue": 36, "accent_hue": 40, "accent_sat": 66}
+                }
+              ]
+            }
+        """.trimIndent()
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(yearBody.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+        val manifestWithYears = """
+            {
+              "schema_version": 1,
+              "generated_at": "2026-12-22T09:30:00Z",
+              "site_url": "https://lxh.yeliyang.cn",
+              "latest_issue_id": "2026-12-22-dongzhi",
+              "next_expected": null,
+              "poll": {
+                "window_interval_min": 45,
+                "idle_interval_hours": 24,
+                "jitter_min": 15,
+                "quiet_hours_local": [23, 8],
+                "min_interval_min": 30
+              },
+              "notice": null,
+              "app_release": null,
+              "archive_years": [
+                {"year": 2025, "label": "2025", "count": 1, "url": "/v1/years/2025.${digest.take(8)}.json", "sha256": "$digest"}
+              ],
+              "issues": []
+            }
+        """.trimIndent()
+
+        val parsed = ManifestParser.parse(manifestWithYears)
+        assertEquals(1, parsed.archiveYears.size)
+        val entry = parsed.archiveYears[0]
+        assertEquals(2025, entry.year)
+
+        // Valid fetch + cached second call (only 1 server response enqueued)
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "application/json")
+                .setBody(yearBody),
+        )
+        val res1 = repo.fetchYearArchive(entry)
+        assertTrue("Expected Success, got $res1", res1 is YearArchiveFetchResult.Success)
+        val archive = (res1 as YearArchiveFetchResult.Success).archive
+        assertEquals(2025, archive.year)
+        assertEquals(36f, archive.issues[0].palette?.ambientHue ?: -1f, 0.01f)
+        assertEquals(40f, archive.issues[0].palette?.accentHue ?: -1f, 0.01f)
+
+        val res2 = repo.fetchYearArchive(entry)
+        assertTrue(res2 is YearArchiveFetchResult.Success)
+        assertEquals(1, server.requestCount)
+
+        // Tampered year archive must be rejected on SHA-256 mismatch
+        val tamperedEntry = entry.copy(url = "/v1/years/2025.deadbeef.json")
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "application/json")
+                .setBody("$yearBody "),
+        )
+        val tampered = repo.fetchYearArchive(tamperedEntry)
+        assertTrue("Expected InvalidPayload on SHA mismatch, got $tampered", tampered is YearArchiveFetchResult.InvalidPayload)
+    }
 }

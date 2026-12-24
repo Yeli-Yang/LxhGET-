@@ -64,6 +64,21 @@
         "published_at": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" }
       }
     },
+    "archive_years": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["year", "label", "count", "url", "sha256"],
+        "properties": {
+          "year": { "type": "integer", "minimum": 1900, "maximum": 2200 },
+          "label": { "type": "string", "minLength": 1, "maxLength": 24 },
+          "count": { "type": "integer", "minimum": 1 },
+          "url": { "type": "string", "pattern": "^/v1/years/[0-9]{4}\\.[0-9a-f]{8}\\.json$" },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        }
+      }
+    },
     "issues": {
       "type": "array",
       "items": {
@@ -105,12 +120,23 @@
           },
           "thumb": { "$ref": "#/$defs/imageVariant" },
           "display": { "$ref": "#/$defs/imageVariant" },
-          "orig": { "$ref": "#/$defs/imageVariant" }
+          "orig": { "$ref": "#/$defs/imageVariant" },
+          "palette": { "$ref": "#/$defs/issuePalette" }
         }
       }
     }
   },
   "$defs": {
+    "issuePalette": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ambient_hue", "accent_hue", "accent_sat"],
+      "properties": {
+        "ambient_hue": { "type": "integer", "minimum": 0, "maximum": 359 },
+        "accent_hue": { "type": "integer", "minimum": 0, "maximum": 359 },
+        "accent_sat": { "type": "integer", "minimum": 0, "maximum": 100 }
+      }
+    },
     "imageVariant": {
       "type": "object",
       "additionalProperties": false,

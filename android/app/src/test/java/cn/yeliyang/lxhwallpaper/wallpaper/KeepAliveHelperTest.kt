@@ -73,6 +73,22 @@ class KeepAliveHelperTest {
     }
 
     @Test
+    fun chineseOemRomsHideUnsupportedNativeHibernationStep() {
+        val xiaomi = KeepAliveHelper.profileFor("Xiaomi", "Redmi")
+        val huawei = KeepAliveHelper.profileFor("HUAWEI", "HONOR")
+        val oppo = KeepAliveHelper.profileFor("OnePlus", "OnePlus")
+        val vivo = KeepAliveHelper.profileFor("vivo", "iQOO")
+        val pixel = KeepAliveHelper.profileFor("Google", "google")
+
+        assertFalse(KeepAliveHelper.shouldShowHibernationStep(34, xiaomi))
+        assertFalse(KeepAliveHelper.shouldShowHibernationStep(34, huawei))
+        assertFalse(KeepAliveHelper.shouldShowHibernationStep(34, oppo))
+        assertFalse(KeepAliveHelper.shouldShowHibernationStep(34, vivo))
+        assertTrue(KeepAliveHelper.shouldShowHibernationStep(34, pixel))
+        assertFalse(KeepAliveHelper.shouldShowHibernationStep(29, pixel))
+    }
+
+    @Test
     fun autostartCandidatesPrioritizeDetectedVendor() {
         val miList = KeepAliveHelper.autostartComponentsFor("Xiaomi", "Redmi")
         assertTrue(miList.isNotEmpty())

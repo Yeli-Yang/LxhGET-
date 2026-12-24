@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildAnnualSolarSlots,
+  buildRecentSolarSlots,
+  buildYearSolarSlots,
   formatLunarDateCst,
+  getCurrentSolarTermYear,
+  getSolarTermYearTerms,
   getYearSolarTerms,
 } from '../solarTerms';
 import { IssueItem } from '../api';
@@ -64,5 +68,43 @@ describe('2026 annual 24 solar term slots and countdown', () => {
     expect(formatLunarDateCst(new Date('2025-07-25T12:00:00+08:00'))).toBe('乙巳年闰六月初一');
     expect(formatLunarDateCst(new Date('2026-02-26T12:00:00+08:00'))).toBe('丙午年正月初十');
     expect(formatLunarDateCst(new Date('2026-03-08T12:00:00+08:00'))).toBe('丙午年正月二十');
+  });
+
+  it('computes official solar-term year (Lichun -> next Dahan), builds recent and historical slots, and preserves term_key across year switches', () => {
+    expect(getCurrentSolarTermYear('2026-12-25')).toBe(2026);
+    expect(getCurrentSolarTermYear('2027-01-20')).toBe(2026);
+    expect(getCurrentSolarTermYear('2027-02-04')).toBe(2027);
+
+    const series2026 = getSolarTermYearTerms(2026);
+    expect(series2026).toHaveLength(24);
+    expect(series2026[0]).toMatchObject({ index: 1, key: 'lichun', nameZh: '立春', date: '2026-02-04' });
+    expect(series2026[21]).toMatchObject({ index: 22, key: 'dongzhi', nameZh: '冬至', date: '2026-12-22' });
+    expect(series2026[22]).toMatchObject({ index: 23, key: 'xiaohan', nameZh: '小寒', date: '2027-01-05' });
+    expect(series2026[23]).toMatchObject({ index: 24, key: 'dahan', nameZh: '大寒', date: '2027-01-20' });
+
+    // Recent rolling mode ("近一年") on 2026-12-25: 24 slots starting Lichun, Dongzhi at index 21, Xiaohan 11 days away
+    const recentIssues = [
+      makeIssue('2026-12-22-dongzhi', '2026-12-22', '冬至', 'dongzhi'),
+      makeIssue('2026-02-04-lichun', '2026-02-04', '立春', 'lichun'),
+    ];
+    const recent = buildRecentSolarSlots(recentIssues, '2026-12-25', '2026-12-22-dongzhi');
+    expect(recent.slots).toHaveLength(24);
+    expect(recent.initialIndex).toBe(21);
+    expect(recent.slots[22]).toMatchObject({ key: 'xiaohan', status: 'upcoming', daysUntil: 11 });
+
+    // Historical incomplete year (2016 with only 3 issues): ZERO empty placeholders, ordered Lichun -> Dahan, preserves preferredTermKey
+    const hist2016 = [
+      makeIssue('2017-01-05-xiaohan', '2017-01-05', '小寒', 'xiaohan'),
+      makeIssue('2016-12-21-dongzhi', '2016-12-21', '冬至', 'dongzhi'),
+      makeIssue('2016-02-04-lichun', '2016-02-04', '立春', 'lichun'),
+    ];
+    const histMatch = buildYearSolarSlots(2016, hist2016, '2026-12-25', 'dongzhi');
+    expect(histMatch.slots).toHaveLength(3);
+    expect(histMatch.slots.map((s) => s.key)).toEqual(['lichun', 'dongzhi', 'xiaohan']);
+    expect(histMatch.initialIndex).toBe(1); // stayed on dongzhi!
+
+    // If preferredTermKey is absent in that historical year, falls back to latest published issue in that year (xiaohan, index 2)
+    const histFallback = buildYearSolarSlots(2016, hist2016, '2026-12-25', 'qingming');
+    expect(histFallback.initialIndex).toBe(2);
   });
 });

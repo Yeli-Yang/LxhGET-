@@ -1,9 +1,22 @@
-import { Manifest, safeExternalUrl } from './api';
+import {
+  ArchiveYearEntry,
+  fetchYearArchive,
+  getCachedYearArchive,
+  Manifest,
+  safeExternalUrl,
+  YearArchive,
+} from './api';
 import { CarouselHandle, mountCircularGallery } from './carousel';
 import { ProjectConfig } from './config';
 import { installLiquidGlassPointerTracking } from './liquidGlass';
 import { buildAndroidSubpage, buildIosSubpage } from './pages';
-import { buildAnnualSolarSlots, formatLunarDateCst, GallerySlot, getTodayCstIso } from './solarTerms';
+import {
+  buildRecentSolarSlots,
+  buildYearSolarSlots,
+  formatLunarDateCst,
+  GallerySlot,
+  getTodayCstIso,
+} from './solarTerms';
 import {
   applyTheme,
   ColorScheme,
@@ -22,7 +35,11 @@ import {
 import { detectInAppBrowser } from './ua';
 import { openArtworkViewer } from './viewer';
 
-type Route = 'home' | 'android' | 'ios';
+type ParsedRoute =
+  | { kind: 'home' }
+  | { kind: 'year'; year: number }
+  | { kind: 'android' }
+  | { kind: 'ios' };
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -35,15 +52,19 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-function currentRoute(): Route {
-  const hash = window.location.hash.replace(/^#\/?/, '').toLowerCase();
-  if (hash === 'android') return 'android';
-  if (hash === 'ios') return 'ios';
-  return 'home';
+function parseCurrentRoute(): ParsedRoute {
+  const hash = window.location.hash.replace(/^#\/?/, '').trim().toLowerCase();
+  if (hash === 'android') return { kind: 'android' };
+  if (hash === 'ios') return { kind: 'ios' };
+  const yearMatch = hash.match(/^year\/(\d{4})$/);
+  if (yearMatch) {
+    const yr = Number(yearMatch[1]);
+    if (yr >= 1900 && yr <= 2200) return { kind: 'year', year: yr };
+  }
+  return { kind: 'home' };
 }
 
-function navigateTo(route: Route): void {
-  const targetHash = route === 'home' ? '#/' : `#/${route}`;
+function navigateToHash(targetHash: string): void {
   if (window.location.hash !== targetHash) {
     window.location.hash = targetHash;
   }
@@ -106,6 +127,12 @@ export class AppShell {
   private scheme: ColorScheme;
   private palette: PaletteSeed = DEFAULT_PALETTE;
   private activeSlotIndex: number | null = null;
+  private activeTermKey: string | null = null;
+  private selectedYear: number | null = null; // null = "近一年" rolling view
+  private loadedYearArchive: YearArchive | null = null;
+  private loadingYear: number | null = null;
+  private yearSwitchError: string | null = null;
+  private switchRequestId = 0;
   private geoPromptAttempted = false;
 
   constructor(
@@ -114,18 +141,41 @@ export class AppShell {
     private manifest: Manifest | null,
     private errorMsg: string | null,
     private readonly onRetry: () => void,
+    private isLoadingManifest = false,
   ) {
     this.schemeMode = loadSavedSchemeMode();
     this.scheme = resolveSchemeForMode(this.schemeMode);
+
+    // Pre-apply precomputed palette immediately if cached manifest already has a latest issue
+    const initLatest = this.findLatestIssue(manifest);
+    if (initLatest?.palette) {
+      this.palette = initLatest.palette;
+    }
     applyTheme(this.palette, this.scheme);
     installLiquidGlassPointerTracking();
-    window.addEventListener('hashchange', () => this.render());
+    window.addEventListener('hashchange', () => this.onHashChange());
 
     // Silently refresh exact local coordinates only if user previously granted geolocation
     refreshGeoSilentlyIfGranted(() => this.refreshAutoScheme());
 
     // Refresh automatic local sunrise/sunset state every minute while tab stays open
     window.setInterval(() => this.refreshAutoScheme(), 60_000);
+
+    // Sync initial hash route & render immediately (0ms cached paint or cold skeleton)
+    this.syncFromRoute(false);
+    this.render();
+    if (this.manifest && this.selectedYear !== null) {
+      void this.ensureYearLoaded(this.selectedYear);
+    }
+  }
+
+  private findLatestIssue(m: Manifest | null) {
+    if (!m || m.issues.length === 0) return null;
+    if (m.latest_issue_id) {
+      const found = m.issues.find((i) => i.id === m.latest_issue_id);
+      if (found) return found;
+    }
+    return m.issues[0];
   }
 
   private refreshAutoScheme(): void {
@@ -147,8 +197,213 @@ export class AppShell {
   updateData(manifest: Manifest | null, errorMsg: string | null): void {
     this.manifest = manifest;
     this.errorMsg = errorMsg;
-    this.activeSlotIndex = null;
+    this.isLoadingManifest = false;
+
+    const latest = this.findLatestIssue(manifest);
+    if (latest?.palette && this.selectedYear === null) {
+      this.palette = latest.palette;
+      applyTheme(this.palette, this.scheme);
+    }
+
+    this.syncFromRoute(false);
+    if (this.manifest && this.selectedYear !== null) {
+      const entry = this.findArchiveYearEntry(this.selectedYear);
+      if (!entry) {
+        this.selectedYear = null;
+        this.loadedYearArchive = null;
+        this.activeSlotIndex = null;
+      } else {
+        const cached = getCachedYearArchive(entry.url);
+        if (cached) {
+          this.loadedYearArchive = cached;
+        } else {
+          this.render();
+          void this.ensureYearLoaded(this.selectedYear);
+          return;
+        }
+      }
+    } else {
+      this.activeSlotIndex = null;
+    }
+
     this.render();
+  }
+
+  private findArchiveYearEntry(year: number): ArchiveYearEntry | null {
+    return this.manifest?.archive_years.find((y) => y.year === year) ?? null;
+  }
+
+  private syncFromRoute(triggerLoad: boolean): void {
+    const route = parseCurrentRoute();
+    if (route.kind === 'year') {
+      if (!this.manifest) {
+        this.selectedYear = route.year;
+        return;
+      }
+      const entry = this.findArchiveYearEntry(route.year);
+      if (entry) {
+        if (this.selectedYear !== route.year) {
+          this.selectedYear = route.year;
+          this.activeSlotIndex = null;
+          this.yearSwitchError = null;
+          const cached = getCachedYearArchive(entry.url);
+          if (cached) {
+            this.loadedYearArchive = cached;
+            this.loadingYear = null;
+          } else if (triggerLoad) {
+            void this.ensureYearLoaded(route.year);
+          }
+        }
+      } else {
+        // Unknown or unavailable year hash falls back calmly to "近一年"
+        this.selectedYear = null;
+        this.loadedYearArchive = null;
+        this.loadingYear = null;
+      }
+    } else if (route.kind === 'home') {
+      if (this.selectedYear !== null) {
+        this.selectedYear = null;
+        this.loadedYearArchive = null;
+        this.loadingYear = null;
+        this.yearSwitchError = null;
+        this.activeSlotIndex = null;
+      }
+    }
+  }
+
+  private onHashChange(): void {
+    this.syncFromRoute(true);
+    this.render();
+  }
+
+  private selectYearView(year: number | null): void {
+    if (year === null) {
+      this.switchRequestId++;
+      this.loadingYear = null;
+      this.yearSwitchError = null;
+      this.selectedYear = null;
+      this.loadedYearArchive = null;
+      this.activeSlotIndex = null;
+      if (window.location.hash !== '#/' && window.location.hash !== '') {
+        navigateToHash('#/');
+      } else {
+        this.render();
+      }
+      return;
+    }
+
+    const entry = this.findArchiveYearEntry(year);
+    if (!entry) return;
+    this.yearSwitchError = null;
+    const targetHash = `#/year/${year}`;
+    if (window.location.hash !== targetHash) {
+      navigateToHash(targetHash);
+      return;
+    }
+    this.selectedYear = year;
+    this.activeSlotIndex = null;
+    const cached = getCachedYearArchive(entry.url);
+    if (cached) {
+      this.loadedYearArchive = cached;
+      this.loadingYear = null;
+      this.render();
+    } else {
+      void this.ensureYearLoaded(year);
+    }
+  }
+
+  private async ensureYearLoaded(year: number): Promise<void> {
+    const entry = this.findArchiveYearEntry(year);
+    if (!entry) return;
+
+    const cached = getCachedYearArchive(entry.url);
+    if (cached) {
+      this.loadedYearArchive = cached;
+      this.loadingYear = null;
+      this.yearSwitchError = null;
+      this.activeSlotIndex = null;
+      this.render();
+      return;
+    }
+
+    const reqId = ++this.switchRequestId;
+    this.loadingYear = year;
+    this.yearSwitchError = null;
+    this.syncYearSwitcherUi();
+
+    try {
+      const archive = await fetchYearArchive(entry);
+      if (reqId !== this.switchRequestId) return; // stale rapid click discarded
+      this.selectedYear = year;
+      this.loadedYearArchive = archive;
+      this.loadingYear = null;
+      this.activeSlotIndex = null;
+      this.render();
+    } catch (err) {
+      if (reqId !== this.switchRequestId) return;
+      this.loadingYear = null;
+      this.yearSwitchError = err instanceof Error ? err.message : `加载 ${year} 年归档失败`;
+      // Keep previous rendered gallery visible instead of breaking view
+      this.syncYearSwitcherUi();
+    }
+  }
+
+  private syncYearSwitcherUi(): void {
+    const bar = this.root.querySelector('.year-switcher');
+    if (!bar) return;
+    const pills = bar.querySelectorAll<HTMLButtonElement>('.year-pill');
+    pills.forEach((pill) => {
+      const raw = pill.dataset.year;
+      const yr = raw === 'recent' ? null : Number(raw);
+      const isSelected = yr === this.selectedYear && this.loadingYear === null;
+      const isBusy = yr !== null && yr === this.loadingYear;
+      pill.classList.toggle('is-active', isSelected || isBusy);
+      pill.setAttribute('aria-pressed', String(isSelected));
+      pill.setAttribute('aria-busy', String(isBusy));
+    });
+
+    const errNode = this.root.querySelector('.year-error-hint') as HTMLElement | null;
+    if (errNode) {
+      errNode.textContent = this.yearSwitchError ?? '';
+      errNode.style.display = this.yearSwitchError ? 'block' : 'none';
+    }
+  }
+
+  private buildYearSwitcher(): HTMLElement | null {
+    const years = this.manifest?.archive_years ?? [];
+    if (years.length < 2) return null;
+
+    const wrap = el('nav', 'year-switcher');
+    wrap.setAttribute('aria-label', '按节气年切换画廊');
+
+    const track = el('div', 'year-switcher-track');
+
+    const addPill = (label: string, year: number | null) => {
+      const btn = el('button', 'year-pill', label);
+      btn.type = 'button';
+      btn.dataset.year = year === null ? 'recent' : String(year);
+      const isActive = year === this.selectedYear && this.loadingYear === null;
+      const isBusy = year !== null && year === this.loadingYear;
+      btn.classList.toggle('is-active', isActive || isBusy);
+      btn.setAttribute('aria-pressed', String(isActive));
+      btn.setAttribute('aria-busy', String(isBusy));
+      btn.addEventListener('click', () => this.selectYearView(year));
+      track.append(btn);
+    };
+
+    addPill('近一年', null);
+    for (const entry of years) {
+      addPill(entry.label, entry.year);
+    }
+
+    wrap.append(track);
+
+    const errHint = el('div', 'year-error-hint', this.yearSwitchError ?? '');
+    errHint.setAttribute('role', 'status');
+    errHint.style.display = this.yearSwitchError ? 'block' : 'none';
+    wrap.append(errHint);
+
+    return wrap;
   }
 
   private setSchemeMode(mode: SchemeMode): void {
@@ -159,7 +414,6 @@ export class AppShell {
     applyTheme(this.palette, this.scheme);
     this.syncSchemeControl();
 
-    // Optional zero-nag upgrade: clicking A a second time while already in Auto refines via coarse geolocation
     if (alreadyAuto && !this.geoPromptAttempted && resolveLocalGeoLocation().source !== 'geolocation') {
       this.geoPromptAttempted = true;
       requestCoarseGeoLocation(() => this.refreshAutoScheme());
@@ -234,7 +488,19 @@ export class AppShell {
     });
   }
 
-  private applyPaletteFromImage(img: HTMLImageElement | null): void {
+  private applyPaletteFromSlot(slot: GallerySlot, img: HTMLImageElement | null): void {
+    if (slot.issue?.palette) {
+      const p = slot.issue.palette;
+      if (
+        p.ambientHue !== this.palette.ambientHue ||
+        p.accentHue !== this.palette.accentHue ||
+        p.accentSat !== this.palette.accentSat
+      ) {
+        this.palette = p;
+        applyTheme(this.palette, this.scheme);
+      }
+      return;
+    }
     if (!img) return;
     const extracted = extractPaletteFromImage(img);
     if (extracted) {
@@ -244,14 +510,35 @@ export class AppShell {
   }
 
   private buildGallerySlots(): { slots: GallerySlot[]; initialIndex: number } {
-    const issues = this.manifest?.issues ?? [];
+    const todayIso = getTodayCstIso();
+    const isSpecificYear =
+      this.selectedYear !== null &&
+      this.loadedYearArchive !== null &&
+      this.loadedYearArchive.year === this.selectedYear;
+
+    const activeIssues = isSpecificYear
+      ? this.loadedYearArchive!.issues
+      : (this.manifest?.issues ?? []);
+
     if (this.config.cadence === 'solar_terms') {
-      const todayIso = getTodayCstIso();
-      const year = Number(todayIso.slice(0, 4));
-      return buildAnnualSolarSlots(year, issues, todayIso, this.manifest?.latest_issue_id ?? null);
+      if (isSpecificYear) {
+        return buildYearSolarSlots(
+          this.selectedYear!,
+          activeIssues,
+          todayIso,
+          this.activeTermKey,
+          this.manifest?.latest_issue_id ?? null,
+        );
+      }
+      return buildRecentSolarSlots(
+        activeIssues,
+        todayIso,
+        this.manifest?.latest_issue_id ?? null,
+        this.activeTermKey,
+      );
     }
 
-    const generic: GallerySlot[] = issues.map((issue) => ({
+    const generic: GallerySlot[] = activeIssues.map((issue) => ({
       key: issue.id,
       title: issue.title,
       date: issue.date,
@@ -272,6 +559,11 @@ export class AppShell {
     this.carousel?.destroy();
     this.carousel = null;
     this.root.textContent = '';
+
+    const route = parseCurrentRoute();
+    const isGalleryRoute = route.kind === 'home' || route.kind === 'year';
+    const showYearBar = isGalleryRoute && (this.manifest?.archive_years.length ?? 0) >= 2;
+    this.root.classList.toggle('has-year-bar', showYearBar);
 
     // Ambient full-bleed color glow + blurred artwork wash so Liquid Glass buttons visibly refract real light
     const ambient = el('div', 'ambient-backdrop');
@@ -314,7 +606,7 @@ export class AppShell {
     brand.href = '#/';
     brand.addEventListener('click', (ev) => {
       ev.preventDefault();
-      navigateTo('home');
+      this.selectYearView(null);
     });
     brand.append(el('span', 'brand-title', this.config.display_name));
     brandStack.append(brand);
@@ -330,15 +622,14 @@ export class AppShell {
     header.append(brandStack, schemeControl);
     this.root.append(header);
 
-    const route = currentRoute();
-    const main = el('main', route === 'home' ? 'home-stage' : 'subpage-stage');
+    const main = el('main', isGalleryRoute ? 'home-stage' : 'subpage-stage');
     // Attach main & footer to live DOM before mounting the carousel so stageEl has real layout dimensions on frame 1
     this.root.append(main, this.buildFooter());
 
-    if (route === 'android') {
-      main.append(buildAndroidSubpage(this.manifest, this.config, () => navigateTo('home')));
-    } else if (route === 'ios') {
-      main.append(buildIosSubpage(this.config, () => navigateTo('home')));
+    if (route.kind === 'android') {
+      main.append(buildAndroidSubpage(this.manifest, this.config, () => navigateToHash('#/')));
+    } else if (route.kind === 'ios') {
+      main.append(buildIosSubpage(this.config, () => navigateToHash('#/')));
     } else {
       this.renderHome(main, inApp);
     }
@@ -346,6 +637,13 @@ export class AppShell {
 
   private renderHome(main: HTMLElement, inApp: string | null): void {
     let pendingCarouselMount: (() => void) | null = null;
+
+    const yearBar = this.buildYearSwitcher();
+    if (yearBar) {
+      main.append(yearBar);
+      const activePill = yearBar.querySelector('.year-pill.is-active') as HTMLElement | null;
+      activePill?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
+    }
 
     if (this.errorMsg) {
       const panel = el('div', 'empty-center');
@@ -358,6 +656,20 @@ export class AppShell {
       retry.addEventListener('click', this.onRetry);
       panel.append(retry);
       main.append(panel);
+    } else if (this.isLoadingManifest && !this.manifest) {
+      // Cold-load frosted skeleton instead of blank page
+      const galleryWrap = el('section', 'gallery-showcase');
+      const stage = el('div', 'carousel-stage');
+      const skel = el('div', 'gallery-skeleton');
+      skel.setAttribute('aria-label', '正在加载节气画廊');
+      stage.append(skel);
+      const caption = el('div', 'active-caption');
+      caption.append(
+        el('h1', 'active-title', '正在加载…'),
+        el('div', 'caption-meta-line'),
+      );
+      galleryWrap.append(stage, caption);
+      main.append(galleryWrap);
     } else {
       const { slots, initialIndex } = this.buildGallerySlots();
       if (slots.length === 0) {
@@ -374,7 +686,7 @@ export class AppShell {
 
         const stage = el('div', 'carousel-stage');
         stage.setAttribute('role', 'region');
-        stage.setAttribute('aria-label', '左右滑动浏览年度 24 节气');
+        stage.setAttribute('aria-label', '左右滑动浏览节气画廊');
 
         const caption = el('div', 'active-caption');
         const titleRow = el('div', 'caption-row');
@@ -407,6 +719,7 @@ export class AppShell {
 
         const updateCaption = (slot: GallerySlot, idx: number, imgEl: HTMLImageElement | null) => {
           this.activeSlotIndex = idx;
+          this.activeTermKey = slot.key;
           titleEl.textContent = slot.title;
           if (slot.status === 'published' && slot.issue) {
             const isCurrentLatest = slot.issue.id === this.manifest?.latest_issue_id;
@@ -418,7 +731,7 @@ export class AppShell {
             metaEl.textContent = `${slot.date} · 暂未收录`;
           }
           indexEl.textContent = `${idx + 1} / ${slots.length}`;
-          this.applyPaletteFromImage(imgEl);
+          this.applyPaletteFromSlot(slot, imgEl);
           const wash = this.root.querySelector('.ambient-art-wash') as HTMLImageElement | null;
           if (wash && slot.issue) {
             const nextSrc = slot.issue.thumb.url;
@@ -458,7 +771,7 @@ export class AppShell {
       apkGuideBtn.setAttribute('aria-label', '下载 Android 安装包');
       apkGuideBtn.addEventListener('click', (ev) => {
         ev.preventDefault();
-        navigateTo('android');
+        navigateToHash('#/android');
       });
       btnRow.append(apkGuideBtn);
     }
@@ -468,7 +781,7 @@ export class AppShell {
     iosBtn.setAttribute('aria-label', '查看 iPhone 快捷指令指南');
     iosBtn.addEventListener('click', (ev) => {
       ev.preventDefault();
-      navigateTo('ios');
+      navigateToHash('#/ios');
     });
     btnRow.append(iosBtn);
     dock.append(btnRow);
@@ -498,7 +811,7 @@ export class AppShell {
     androidLink.href = '#/android';
     androidLink.addEventListener('click', (ev) => {
       ev.preventDefault();
-      navigateTo('android');
+      navigateToHash('#/android');
     });
     links.append(androidLink);
 

@@ -18,6 +18,7 @@ data class OemKeepAliveProfile(
     val requiresOemAutostartStep: Boolean,
     val showLockCarouselTip: Boolean,
     val guidanceText: String,
+    val supportsNativeHibernationUi: Boolean = true,
 )
 
 data class KeepAliveChecklistSummary(
@@ -37,30 +38,35 @@ object KeepAliveHelper {
                 requiresOemAutostartStep = true,
                 showLockCarouselTip = true,
                 guidanceText = "建议开启「自启动」、将省电策略设为「无限制」，并关闭系统「锁屏画报」，防止后台被清或锁屏壁纸被画报接管。",
+                supportsNativeHibernationUi = false,
             )
             listOf("huawei", "honor").any { it in m } -> OemKeepAliveProfile(
                 vendorLabel = "华为 / 荣耀",
                 requiresOemAutostartStep = true,
                 showLockCarouselTip = false,
                 guidanceText = "请在「应用启动管理」中关闭自动管理，并开启「允许自启动」与「允许后台活动」。",
+                supportsNativeHibernationUi = false,
             )
             listOf("oppo", "oneplus", "realme").any { it in m } -> OemKeepAliveProfile(
                 vendorLabel = "OPPO / 一加 / realme",
                 requiresOemAutostartStep = true,
                 showLockCarouselTip = false,
                 guidanceText = "请在应用权限中开启「允许自启动」与「允许后台运行」，确保节气窗口内能按时同步。",
+                supportsNativeHibernationUi = false,
             )
             listOf("vivo", "iqoo").any { it in m } -> OemKeepAliveProfile(
                 vendorLabel = "vivo / iQOO",
                 requiresOemAutostartStep = true,
                 showLockCarouselTip = false,
                 guidanceText = "请在「后台高耗电 / 自启动」设置中放行本应用，避免后台同步被系统冻结。",
+                supportsNativeHibernationUi = false,
             )
             else -> OemKeepAliveProfile(
                 vendorLabel = manufacturer?.ifBlank { "Android" } ?: "Android",
                 requiresOemAutostartStep = false,
                 showLockCarouselTip = false,
                 guidanceText = "保持忽略电池优化白名单即可稳定完成节气自动同步。",
+                supportsNativeHibernationUi = true,
             )
         }
     }
@@ -85,11 +91,17 @@ object KeepAliveHelper {
         sdkInt >= Build.VERSION_CODES.R
 
     /**
-     * Returns true if the OS will NOT hibernate this app or auto-revoke its permissions after months
-     * of not opening the UI (or on Android < 11 where App Hibernation does not exist).
+     * Only show & enforce native AOSP hibernation settings on ROMs that actually expose the toggle.
+     * Chinese OEM ROMs (MIUI/HyperOS, EMUI, ColorOS, OriginOS) strip AOSP's toggle and permanently
+     * return false from isAutoRevokeWhitelisted, which previously caused false-positive badges.
      */
+    fun shouldShowHibernationStep(
+        sdkInt: Int = Build.VERSION.SDK_INT,
+        profile: OemKeepAliveProfile = currentProfile(),
+    ): Boolean = supportsAppHibernationCheck(sdkInt) && profile.supportsNativeHibernationUi
+
     fun isAppHibernationExempt(context: Context): Boolean {
-        if (!supportsAppHibernationCheck()) return true
+        if (!shouldShowHibernationStep()) return true
         return runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 context.packageManager.isAutoRevokeWhitelisted

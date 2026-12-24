@@ -36,6 +36,8 @@
     "cadence": { "enum": ["solar_terms", "none"] },
     "retention_months": { "type": "integer", "minimum": 1, "maximum": 60 },
     "max_issues": { "type": "integer", "minimum": 1, "maximum": 120 },
+    "archive_all_years": { "type": "boolean" },
+    "year_grouping": { "enum": ["solar_term_year", "calendar_year"] },
     "poll": {
       "type": "object",
       "additionalProperties": false,

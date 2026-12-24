@@ -13,11 +13,13 @@ from typing import Any
 import jsonschema
 from PIL import Image
 
+from lxh_tool.palette import extract_palette_from_image
 from lxh_tool.register import sha256_file
-from lxh_tool.schedule import CST, compute_next_expected
+from lxh_tool.schedule import CST, compute_next_expected, solar_term_year_for_issue
 
 DISPLAY_MAX_EDGE = 2560
 THUMB_MAX_EDGE = 640
+VARIANT_CACHE_VERSION = 1
 
 MIME_BY_EXT = {
     ".jpg": "image/jpeg",
@@ -26,7 +28,7 @@ MIME_BY_EXT = {
     ".webp": "image/webp",
 }
 
-FORBIDDEN_STAGE_NAMES = {"qa", "keys", ".env"}
+FORBIDDEN_STAGE_NAMES = {"qa", "keys", ".env", ".cache"}
 
 
 def _subtract_months(d: date, months: int) -> date:
@@ -87,6 +89,144 @@ def _copy_web_dist(web_dist: Path, out_dist: Path) -> None:
             shutil.copy2(src, dst)
 
 
+def _build_or_load_cached_variants(
+    orig_path: Path,
+    orig_sha: str,
+    cache_root: Path,
+) -> tuple[dict[str, Any], Path, Path, bool]:
+    """Return (meta_dict, cached_disp_path, cached_thumb_path, cache_hit) keyed by orig_sha."""
+    entry_dir = cache_root / orig_sha
+    meta_path = entry_dir / "meta.json"
+    disp_cache = entry_dir / "display.jpg"
+    thumb_cache = entry_dir / "thumb.webp"
+
+    if meta_path.exists() and disp_cache.exists() and thumb_cache.exists():
+        try:
+            cached = json.loads(meta_path.read_text(encoding="utf-8"))
+            if (
+                cached.get("cache_version") == VARIANT_CACHE_VERSION
+                and cached.get("orig_sha256") == orig_sha
+                and disp_cache.stat().st_size == cached.get("disp_size")
+                and thumb_cache.stat().st_size == cached.get("thumb_size")
+                and isinstance(cached.get("palette"), dict)
+            ):
+                return cached, disp_cache, thumb_cache, True
+        except Exception:
+            pass
+
+    with Image.open(orig_path) as im:
+        orig_w, orig_h = im.size
+        palette = extract_palette_from_image(im)
+
+        disp_im = _resize_proportional(im, DISPLAY_MAX_EDGE)
+        disp_bytes, disp_w, disp_h = _encode_variant_bytes(disp_im, "JPEG", quality=90)
+        disp_sha = hashlib.sha256(disp_bytes).hexdigest()
+
+        thumb_im = _resize_proportional(im, THUMB_MAX_EDGE)
+        thumb_bytes, thumb_w, thumb_h = _encode_variant_bytes(thumb_im, "WEBP", quality=82)
+        thumb_sha = hashlib.sha256(thumb_bytes).hexdigest()
+
+    entry_dir.mkdir(parents=True, exist_ok=True)
+    tmp_disp = entry_dir / "display.jpg.tmp"
+    tmp_thumb = entry_dir / "thumb.webp.tmp"
+    tmp_meta = entry_dir / "meta.json.tmp"
+
+    tmp_disp.write_bytes(disp_bytes)
+    tmp_thumb.write_bytes(thumb_bytes)
+    cached_meta = {
+        "cache_version": VARIANT_CACHE_VERSION,
+        "orig_sha256": orig_sha,
+        "orig_w": orig_w,
+        "orig_h": orig_h,
+        "disp_w": disp_w,
+        "disp_h": disp_h,
+        "disp_size": len(disp_bytes),
+        "disp_sha": disp_sha,
+        "thumb_w": thumb_w,
+        "thumb_h": thumb_h,
+        "thumb_size": len(thumb_bytes),
+        "thumb_sha": thumb_sha,
+        "palette": palette,
+    }
+    tmp_meta.write_text(json.dumps(cached_meta, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    tmp_disp.replace(disp_cache)
+    tmp_thumb.replace(thumb_cache)
+    tmp_meta.replace(meta_path)
+    return cached_meta, disp_cache, thumb_cache, False
+
+
+def _stage_single_issue(
+    meta: dict[str, Any],
+    issue_dir: Path,
+    out_dist: Path,
+    cache_root: Path,
+) -> tuple[dict[str, Any], bool]:
+    issue_id = meta["id"]
+    orig_path = issue_dir / meta["orig_filename"]
+    if not orig_path.exists():
+        raise FileNotFoundError(f"Original image missing for {issue_id}: {orig_path}")
+
+    orig_sha = sha256_file(orig_path)
+    orig_size = orig_path.stat().st_size
+    orig_ext = orig_path.suffix.lower()
+    orig_mime = MIME_BY_EXT[orig_ext]
+    orig_name = f"orig.{orig_sha[:8]}{orig_ext}"
+
+    var_meta, disp_cache, thumb_cache, cache_hit = _build_or_load_cached_variants(
+        orig_path=orig_path,
+        orig_sha=orig_sha,
+        cache_root=cache_root,
+    )
+
+    disp_name = f"display.{var_meta['disp_sha'][:8]}.jpg"
+    thumb_name = f"thumb.{var_meta['thumb_sha'][:8]}.webp"
+
+    asset_dir = out_dist / "assets" / "issues" / issue_id
+    asset_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(orig_path, asset_dir / orig_name)
+    shutil.copy2(disp_cache, asset_dir / disp_name)
+    shutil.copy2(thumb_cache, asset_dir / thumb_name)
+
+    staged = {
+        "id": issue_id,
+        "date": meta["date"],
+        "title": meta["title"],
+        "tags": meta.get("tags", {}),
+        "rev": int(meta["rev"]),
+        "published_at": meta["published_at"],
+        "source_credit": meta["source_credit"],
+        "source_url": meta.get("source_url"),
+        "subject_box": meta["subject_box"],
+        "thumb": {
+            "url": f"/assets/issues/{issue_id}/{thumb_name}",
+            "w": int(var_meta["thumb_w"]),
+            "h": int(var_meta["thumb_h"]),
+            "mime": "image/webp",
+            "size_bytes": int(var_meta["thumb_size"]),
+            "sha256": var_meta["thumb_sha"],
+        },
+        "display": {
+            "url": f"/assets/issues/{issue_id}/{disp_name}",
+            "w": int(var_meta["disp_w"]),
+            "h": int(var_meta["disp_h"]),
+            "mime": "image/jpeg",
+            "size_bytes": int(var_meta["disp_size"]),
+            "sha256": var_meta["disp_sha"],
+        },
+        "orig": {
+            "url": f"/assets/issues/{issue_id}/{orig_name}",
+            "w": int(var_meta["orig_w"]),
+            "h": int(var_meta["orig_h"]),
+            "mime": orig_mime,
+            "size_bytes": int(orig_size),
+            "sha256": orig_sha,
+        },
+        "palette": var_meta["palette"],
+    }
+    return staged, cache_hit
+
+
 def stage_site(
     config_path: Path,
     web_dist: Path,
@@ -125,89 +265,88 @@ def stage_site(
     anchor_today = today or datetime.now(CST).date()
     cutoff = _subtract_months(anchor_today, int(config["retention_months"]))
     max_issues = int(config["max_issues"])
+    cadence = config["cadence"]
+    archive_all_years = bool(config.get("archive_all_years", False))
+    year_grouping = config.get(
+        "year_grouping",
+        "solar_term_year" if cadence == "solar_terms" else "calendar_year",
+    )
 
-    retained: list[tuple[dict[str, Any], Path]] = []
+    # Determine rolling recent feed (for /v1/manifest.json & Android v1.0.0)
+    recent_pairs: list[tuple[dict[str, Any], Path]] = []
+    recent_ids: set[str] = set()
+    seen_recent_terms: set[str] = set()
     pruned_ids: list[str] = []
+
     for meta, issue_dir in active_meta:
         issue_d = date.fromisoformat(meta["date"])
-        if issue_d < cutoff or len(retained) >= max_issues:
+        if issue_d < cutoff or len(recent_pairs) >= max_issues:
             pruned_ids.append(meta["id"])
             continue
-        retained.append((meta, issue_dir))
+        if cadence == "solar_terms":
+            tkey = str(meta.get("tags", {}).get("term_key", "")).strip().lower()
+            if tkey:
+                if tkey in seen_recent_terms:
+                    pruned_ids.append(meta["id"])
+                    continue
+                seen_recent_terms.add(tkey)
+        recent_pairs.append((meta, issue_dir))
+        recent_ids.add(meta["id"])
 
-    site_url = config["site_url"].rstrip("/")
-    staged_issues: list[dict[str, Any]] = []
+    to_stage_pairs = active_meta if archive_all_years else recent_pairs
+    cache_root = private_dir / ".cache" / "variants"
+    cache_hits = 0
+    cache_misses = 0
 
-    for meta, issue_dir in retained:
-        issue_id = meta["id"]
-        orig_path = issue_dir / meta["orig_filename"]
-        if not orig_path.exists():
-            raise FileNotFoundError(f"Original image missing for {issue_id}: {orig_path}")
+    staged_by_id: dict[str, dict[str, Any]] = {}
+    for meta, issue_dir in to_stage_pairs:
+        staged, hit = _stage_single_issue(meta, issue_dir, out_dist, cache_root)
+        staged_by_id[meta["id"]] = staged
+        if hit:
+            cache_hits += 1
+        else:
+            cache_misses += 1
 
-        orig_bytes = orig_path.read_bytes()
-        orig_sha = hashlib.sha256(orig_bytes).hexdigest()
-        orig_ext = orig_path.suffix.lower()
-        orig_mime = MIME_BY_EXT[orig_ext]
-        orig_name = f"orig.{orig_sha[:8]}{orig_ext}"
+    staged_recent_issues = [staged_by_id[meta["id"]] for meta, _ in recent_pairs]
 
-        asset_dir = out_dist / "assets" / "issues" / issue_id
-        asset_dir.mkdir(parents=True, exist_ok=True)
-        (asset_dir / orig_name).write_bytes(orig_bytes)
+    # Build deterministic content-hashed per-year archive JSON files
+    v1_dir = out_dist / "v1"
+    ios_dir = v1_dir / "ios"
+    ios_dir.mkdir(parents=True, exist_ok=True)
 
-        with Image.open(orig_path) as im:
-            orig_w, orig_h = im.size
+    archive_years: list[dict[str, Any]] = []
+    if archive_all_years and active_meta:
+        buckets: dict[int, list[dict[str, Any]]] = {}
+        for meta, _ in active_meta:
+            issue_d = date.fromisoformat(meta["date"])
+            tkey = meta.get("tags", {}).get("term_key")
+            yr = solar_term_year_for_issue(issue_d, term_key=tkey, grouping=year_grouping)
+            buckets.setdefault(yr, []).append(staged_by_id[meta["id"]])
 
-            # Display variant: max edge 2560, never upscales
-            disp_im = _resize_proportional(im, DISPLAY_MAX_EDGE)
-            disp_bytes, disp_w, disp_h = _encode_variant_bytes(disp_im, "JPEG", quality=90)
-            disp_sha = hashlib.sha256(disp_bytes).hexdigest()
-            disp_name = f"display.{disp_sha[:8]}.jpg"
-            (asset_dir / disp_name).write_bytes(disp_bytes)
-
-            # Thumb variant: max edge 640 WebP, never upscales
-            thumb_im = _resize_proportional(im, THUMB_MAX_EDGE)
-            thumb_bytes, thumb_w, thumb_h = _encode_variant_bytes(thumb_im, "WEBP", quality=82)
-            thumb_sha = hashlib.sha256(thumb_bytes).hexdigest()
-            thumb_name = f"thumb.{thumb_sha[:8]}.webp"
-            (asset_dir / thumb_name).write_bytes(thumb_bytes)
-
-        staged_issues.append(
-            {
-                "id": issue_id,
-                "date": meta["date"],
-                "title": meta["title"],
-                "tags": meta.get("tags", {}),
-                "rev": int(meta["rev"]),
-                "published_at": meta["published_at"],
-                "source_credit": meta["source_credit"],
-                "source_url": meta.get("source_url"),
-                "subject_box": meta["subject_box"],
-                "thumb": {
-                    "url": f"/assets/issues/{issue_id}/{thumb_name}",
-                    "w": thumb_w,
-                    "h": thumb_h,
-                    "mime": "image/webp",
-                    "size_bytes": len(thumb_bytes),
-                    "sha256": thumb_sha,
-                },
-                "display": {
-                    "url": f"/assets/issues/{issue_id}/{disp_name}",
-                    "w": disp_w,
-                    "h": disp_h,
-                    "mime": "image/jpeg",
-                    "size_bytes": len(disp_bytes),
-                    "sha256": disp_sha,
-                },
-                "orig": {
-                    "url": f"/assets/issues/{issue_id}/{orig_name}",
-                    "w": orig_w,
-                    "h": orig_h,
-                    "mime": orig_mime,
-                    "size_bytes": len(orig_bytes),
-                    "sha256": orig_sha,
-                },
+        years_dir = v1_dir / "years"
+        years_dir.mkdir(parents=True, exist_ok=True)
+        for yr in sorted(buckets.keys(), reverse=True):
+            yr_issues = buckets[yr]
+            payload = {
+                "schema_version": 1,
+                "year": yr,
+                "grouping": year_grouping,
+                "issues": yr_issues,
             }
-        )
+            # Canonical LF UTF-8 bytes without dynamic timestamp => 100% stable hash across deploys!
+            raw_bytes = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+            yr_sha = hashlib.sha256(raw_bytes).hexdigest()
+            yr_filename = f"{yr}.{yr_sha[:8]}.json"
+            (years_dir / yr_filename).write_bytes(raw_bytes)
+            archive_years.append(
+                {
+                    "year": yr,
+                    "label": str(yr),
+                    "count": len(yr_issues),
+                    "url": f"/v1/years/{yr_filename}",
+                    "sha256": yr_sha,
+                }
+            )
 
     # Optional Android APK release
     app_release: dict[str, Any] | None = None
@@ -236,10 +375,11 @@ def stage_site(
     else:
         warnings.append("No private/releases/release.json found; app_release set to null")
 
-    latest = staged_issues[0] if staged_issues else None
+    site_url = config["site_url"].rstrip("/")
+    latest = staged_recent_issues[0] if staged_recent_issues else None
     latest_date = date.fromisoformat(latest["date"]) if latest else None
     next_exp = compute_next_expected(
-        config["cadence"],
+        cadence,
         from_date=anchor_today,
         latest_issue_date=latest_date,
     )
@@ -254,7 +394,8 @@ def stage_site(
         "poll": config["poll"],
         "notice": config.get("notice"),
         "app_release": app_release,
-        "issues": staged_issues,
+        "archive_years": archive_years,
+        "issues": staged_recent_issues,
     }
 
     ios_latest = {
@@ -268,20 +409,21 @@ def stage_site(
         "sha256": latest["display"]["sha256"] if latest else None,
     }
 
-    v1_dir = out_dist / "v1"
-    ios_dir = v1_dir / "ios"
-    ios_dir.mkdir(parents=True, exist_ok=True)
-    (v1_dir / "manifest.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    (v1_dir / "manifest.json").write_bytes(
+        (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     )
-    (ios_dir / "latest.json").write_text(
-        json.dumps(ios_latest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    (ios_dir / "latest.json").write_bytes(
+        (json.dumps(ios_latest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     )
 
     return (
         {
             "out_dist": str(out_dist.resolve()),
-            "staged_issue_count": len(staged_issues),
+            "staged_issue_count": len(staged_recent_issues),
+            "total_staged_issue_count": len(staged_by_id),
+            "archived_year_count": len(archive_years),
+            "cache_hits": cache_hits,
+            "cache_misses": cache_misses,
             "pruned_issue_ids": pruned_ids,
             "latest_issue_id": manifest["latest_issue_id"],
             "has_app_release": app_release is not None,

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { formatBytes, parseManifest, safeExternalUrl } from '../api';
+import {
+  formatBytes,
+  manifestFingerprint,
+  parseManifest,
+  parseYearArchive,
+  safeExternalUrl,
+} from '../api';
 
 const VALID_MANIFEST = {
   schema_version: 1,
@@ -64,5 +70,59 @@ describe('manifest parsing and sanitization', () => {
     expect(formatBytes(512)).toBe('512 B');
     expect(formatBytes(1536)).toBe('1.5 KB');
     expect(formatBytes(3_145_728)).toBe('3.00 MB');
+  });
+
+  it('parses archive_years, precomputed palette, year archive payloads, and manifest fingerprints', () => {
+    const withArchive = {
+      ...VALID_MANIFEST,
+      archive_years: [
+        {
+          year: 2026,
+          label: '2026',
+          count: 22,
+          url: '/v1/years/2026.a1b2c3d4.json',
+          sha256: 'd'.repeat(64),
+        },
+        {
+          year: 2025,
+          label: '2025',
+          count: 24,
+          url: '/v1/years/2025.e5f60718.json',
+          sha256: 'e'.repeat(64),
+        },
+      ],
+      issues: [
+        {
+          ...VALID_MANIFEST.issues[0],
+          palette: { ambient_hue: 36, accent_hue: 38, accent_sat: 66 },
+        },
+      ],
+    };
+
+    const parsed = parseManifest(withArchive);
+    expect(parsed.archive_years).toHaveLength(2);
+    expect(parsed.archive_years[0]).toMatchObject({ year: 2026, count: 22 });
+    expect(parsed.issues[0].palette).toEqual({ ambientHue: 36, accentHue: 38, accentSat: 66 });
+
+    const fp1 = manifestFingerprint(parsed);
+    const fp2 = manifestFingerprint({ ...parsed, generated_at: '2026-12-23T09:30:00Z' });
+    expect(fp1).not.toBe(fp2);
+
+    const yr = parseYearArchive({
+      schema_version: 1,
+      year: 2025,
+      grouping: 'solar_term_year',
+      issues: withArchive.issues,
+    });
+    expect(yr.year).toBe(2025);
+    expect(yr.issues).toHaveLength(1);
+    expect(yr.issues[0].palette).toEqual({ ambientHue: 36, accentHue: 38, accentSat: 66 });
+
+    expect(() =>
+      parseManifest({
+        ...withArchive,
+        archive_years: [{ year: 2025, label: '2025', count: 1, url: '../evil.json', sha256: 'e'.repeat(64) }],
+      }),
+    ).toThrow();
   });
 });

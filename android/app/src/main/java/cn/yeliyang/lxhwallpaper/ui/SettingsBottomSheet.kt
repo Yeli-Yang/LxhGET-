@@ -24,6 +24,7 @@ class SettingsBottomSheet : BottomSheetDialogFragment() {
 
     interface Listener {
         fun onSettingsChanged()
+        fun onCheckUpdateRequested()
     }
 
     private var _binding: SheetSettingsBinding? = null
@@ -60,24 +61,15 @@ class SettingsBottomSheet : BottomSheetDialogFragment() {
                 ThemeEngine.resolveSchemeForMode(SchemeMode.AUTO),
             )
 
-        // Apply unified frosted Liquid Glass sheet aesthetic + Android 12+ live window Gaussian blur
-        LiquidGlassViewHelper.enableWindowGlassBlur(dialog?.window)
+        // Unified frosted Liquid Glass sheet + Android 12+ live cross-window Gaussian blur
+        LiquidGlassViewHelper.enableWindowGlassBlur(dialog?.window, blurRadiusPx = 72, dimAmount = 0.28f)
         binding.settingsSheetRoot.background = LiquidGlassViewHelper.buildSheetBackground(ctx, palette)
         binding.settingsHandle.background = LiquidGlassViewHelper.buildPillBadge(ctx, palette.surfaceBorder)
         binding.tvSettingsHeading.setTextColor(palette.ink)
 
-        binding.cardSyncGroup.background = LiquidGlassViewHelper.buildGlassSurface(
-            ctx,
-            palette,
-            cornerRadiusDp = 18f,
-            customBg = palette.bg,
-        )
-        binding.cardKeepAliveGroup.background = LiquidGlassViewHelper.buildGlassSurface(
-            ctx,
-            palette,
-            cornerRadiusDp = 18f,
-            customBg = palette.bg,
-        )
+        binding.cardSyncGroup.background = LiquidGlassViewHelper.buildInnerGlassCard(ctx, palette, cornerRadiusDp = 18f)
+        binding.cardKeepAliveGroup.background = LiquidGlassViewHelper.buildInnerGlassCard(ctx, palette, cornerRadiusDp = 18f)
+        binding.cardAboutGroup.background = LiquidGlassViewHelper.buildInnerGlassCard(ctx, palette, cornerRadiusDp = 18f)
 
         binding.tvTargetLabel.setTextColor(palette.inkSoft)
         LiquidGlassViewHelper.styleSwitch(binding.swSettingsAuto, palette)
@@ -94,7 +86,9 @@ class SettingsBottomSheet : BottomSheetDialogFragment() {
         binding.btnSettingsHibernation.applyLiquidStyle(palette, accent = false)
         binding.btnSettingsAutostart.applyLiquidStyle(palette, accent = false)
 
-        binding.tvAbout.setTextColor(palette.inkFaint)
+        binding.tvVersionHeading.setTextColor(palette.ink)
+        binding.btnCheckUpdate.applyLiquidStyle(palette, accent = true)
+        binding.tvAbout.setTextColor(palette.inkSoft)
         binding.btnSettingsSite.applyLiquidStyle(palette, accent = false)
 
         lifecycleScope.launch {
@@ -157,7 +151,7 @@ class SettingsBottomSheet : BottomSheetDialogFragment() {
                 startActivity(KeepAliveHelper.createAppDetailsIntent(ctx))
             }
         }
-        val showHibernation = KeepAliveHelper.supportsAppHibernationCheck()
+        val showHibernation = KeepAliveHelper.shouldShowHibernationStep()
         val showAutostart = profile.requiresOemAutostartStep
         binding.rowSettingsExtraKeepAlive.visibility =
             if (showHibernation || showAutostart) View.VISIBLE else View.GONE
@@ -174,13 +168,18 @@ class SettingsBottomSheet : BottomSheetDialogFragment() {
             KeepAliveHelper.launchOemAutostartSettings(ctx)
         }
 
+        binding.btnCheckUpdate.setOnClickListener {
+            (activity as? Listener)?.onCheckUpdateRequested()
+            dismissAllowingStateLoss()
+        }
+
         val certInfo = if (BuildConfig.SIGNING_CERT_SHA256.isNotBlank()) {
             "\n签名证书指纹：${BuildConfig.SIGNING_CERT_SHA256}"
         } else {
             ""
         }
         binding.tvAbout.text =
-            "版本 v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})$certInfo\n\n${BuildConfig.COPYRIGHT_NOTICE}"
+            "当前版本 v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})$certInfo\n\n${BuildConfig.COPYRIGHT_NOTICE}"
 
         binding.btnSettingsSite.setOnClickListener {
             runCatching {
@@ -205,12 +204,12 @@ class SettingsBottomSheet : BottomSheetDialogFragment() {
         val batteryOk = KeepAliveHelper.isBatteryOptimizationIgnored(ctx)
 
         val parts = mutableListOf(
-            "通知权限：${if (notifOk) "已开启" else "未开启"}",
-            "电池白名单：${if (batteryOk) "已加入" else "未加入"}",
+            "通知权限：${if (notifOk) "✓ 已开启" else "○ 未开启"}",
+            "电池白名单：${if (batteryOk) "✓ 已加入" else "○ 未加入"}",
         )
-        if (KeepAliveHelper.supportsAppHibernationCheck()) {
+        if (KeepAliveHelper.shouldShowHibernationStep()) {
             val hibernationOk = KeepAliveHelper.isAppHibernationExempt(ctx)
-            parts.add("防长期休眠：${if (hibernationOk) "已关闭休眠" else "未豁免（建议关闭）"}")
+            parts.add("防长期休眠：${if (hibernationOk) "✓ 已关闭休眠" else "○ 未豁免（建议关闭）"}")
         }
         if (profile.requiresOemAutostartStep) {
             parts.add("${profile.vendorLabel}：${profile.guidanceText}")

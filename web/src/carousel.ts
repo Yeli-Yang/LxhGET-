@@ -234,6 +234,7 @@ export function mountCircularGallery(
   let velocity = 0;
   let rafId = 0;
   let layoutRafId = 0;
+  let idlePreloadId = 0;
   let lastTs = 0;
   let lastReportedIdx = -1;
   let lastStageW = -1;
@@ -294,10 +295,27 @@ export function mountCircularGallery(
   function clearImageElement(img: HTMLImageElement): void {
     img.classList.remove('is-ready');
     img.removeAttribute('src');
+    img.removeAttribute('fetchpriority');
     delete img.dataset.src;
   }
 
-  function bindSlotContent(view: SlotView, logicalIndex: number): void {
+  function ensureThumbLoaded(view: SlotView, item: GallerySlot, isCenter: boolean): void {
+    if (!item.issue || view.boundIssueId !== item.issue.id) return;
+    const priority = isCenter ? 'high' : 'low';
+    view.thumbImg.setAttribute('fetchpriority', priority);
+    const thumbUrl = item.issue.thumb.url;
+    if (view.thumbImg.dataset.src === thumbUrl) return;
+
+    view.thumbImg.dataset.src = thumbUrl;
+    view.thumbImg.alt = `${item.title} 节气图`;
+    view.thumbImg.src = thumbUrl;
+    if (view.thumbImg.complete && view.thumbImg.naturalWidth > 0) {
+      view.thumbImg.classList.add('is-ready');
+      view.el.classList.remove('is-loading');
+    }
+  }
+
+  function bindSlotContent(view: SlotView, logicalIndex: number, absDistance: number): void {
     const idx = wrapIndex(logicalIndex, count);
     const item = items[idx];
     applyCardAspectFrame(view, item);
@@ -306,7 +324,15 @@ export function mountCircularGallery(
     view.el.dataset.logicalIndex = String(logicalIndex);
 
     const bindKey = `${idx}:${item.status}:${item.issue?.id ?? ''}`;
-    if (view.boundSlotKey === bindKey) return;
+    const isNearVisible = absDistance <= 2.3;
+    const isCenter = absDistance < 0.35;
+
+    if (view.boundSlotKey === bindKey) {
+      if (item.issue && isNearVisible) {
+        ensureThumbLoaded(view, item, isCenter);
+      }
+      return;
+    }
     view.boundSlotKey = bindKey;
 
     if (item.issue) {
@@ -326,15 +352,9 @@ export function mountCircularGallery(
         clearImageElement(view.thumbImg);
         clearImageElement(view.displayImg);
         view.el.classList.add('is-loading');
-
-        const thumbUrl = item.issue.thumb.url;
-        view.thumbImg.dataset.src = thumbUrl;
-        view.thumbImg.alt = `${item.title} 节气图`;
-        view.thumbImg.src = thumbUrl;
-        if (view.thumbImg.complete && view.thumbImg.naturalWidth > 0) {
-          view.thumbImg.classList.add('is-ready');
-          view.el.classList.remove('is-loading');
-        }
+      }
+      if (isNearVisible) {
+        ensureThumbLoaded(view, item, isCenter);
       }
       view.el.setAttribute('aria-disabled', 'false');
     } else {
@@ -365,8 +385,9 @@ export function mountCircularGallery(
     }
   }
 
-  function ensureDisplayLoaded(view: SlotView, item: GallerySlot): void {
+  function ensureDisplayLoaded(view: SlotView, item: GallerySlot, isCenter: boolean): void {
     if (!item.issue || view.boundIssueId !== item.issue.id) return;
+    view.displayImg.setAttribute('fetchpriority', isCenter ? 'high' : 'low');
     const displayUrl = item.issue.display.url;
     if (view.displayImg.dataset.src === displayUrl) return;
 
@@ -377,6 +398,28 @@ export function mountCircularGallery(
       view.displayImg.classList.add('is-ready');
       view.el.classList.remove('is-loading');
     }
+  }
+
+  function scheduleNeighborDisplayPreload(): void {
+    if (idlePreloadId) {
+      window.clearTimeout(idlePreloadId);
+      idlePreloadId = 0;
+    }
+    if (typeof window === 'undefined' || typeof window.setTimeout !== 'function') return;
+    idlePreloadId = window.setTimeout(() => {
+      idlePreloadId = 0;
+      const baseIndex = Math.round(position);
+      for (const view of slots) {
+        if (view.logicalIndex === null) continue;
+        const absD = Math.abs(view.logicalIndex - baseIndex);
+        if (absD === 1) {
+          const item = items[wrapIndex(view.logicalIndex, count)];
+          if (item.issue) {
+            ensureDisplayLoaded(view, item, false);
+          }
+        }
+      }
+    }, 120);
   }
 
   function renderFrame(): void {
@@ -407,11 +450,12 @@ export function mountCircularGallery(
     for (let i = 0; i < slots.length; i++) {
       const view = slots[i];
       const logicalIndex = reconciled[i];
-      bindSlotContent(view, logicalIndex);
-
       const d = logicalIndex - position;
+      const absD = Math.abs(d);
+      bindSlotContent(view, logicalIndex, absD);
+
       const pose = computeCardPose(d, spacing);
-      const isCenter = Math.abs(d) < 0.32;
+      const isCenter = absD < 0.32;
 
       view.el.style.transform =
         `translate3d(${pose.translateX.toFixed(2)}px, 0, ${pose.translateZ.toFixed(1)}px) ` +
@@ -423,9 +467,10 @@ export function mountCircularGallery(
       view.el.style.pointerEvents = pose.opacity < 0.08 ? 'none' : 'auto';
 
       const item = items[wrapIndex(logicalIndex, count)];
-      // Progressively preload high-res display image on center & immediate neighbors while thumb stays visible underneath
-      if (Math.abs(d) <= 1.25 && item.issue) {
-        ensureDisplayLoaded(view, item);
+      // Upgrade ONLY the center card to high-res display once its thumb is ready;
+      // neighbors upgrade lazily after center display finishes (no initial 1.5MB contention!).
+      if (isCenter && item.issue && view.thumbImg.classList.contains('is-ready')) {
+        ensureDisplayLoaded(view, item, true);
       }
       if (logicalIndex === baseIndex) {
         centerSlot = view;
@@ -452,6 +497,7 @@ export function mountCircularGallery(
         const activeIdx = wrapIndex(baseIndex, count);
         const item = items[activeIdx];
         if (item.issue && view.boundIssueId === item.issue.id) {
+          ensureDisplayLoaded(view, item, true);
           opts.onActiveChange(item, activeIdx, getBestLoadedImg(view));
         }
       }
@@ -469,6 +515,7 @@ export function mountCircularGallery(
         const item = items[activeIdx];
         if (item.issue && view.boundIssueId === item.issue.id) {
           opts.onActiveChange(item, activeIdx, view.displayImg);
+          scheduleNeighborDisplayPreload();
         }
       }
     });
@@ -691,6 +738,9 @@ export function mountCircularGallery(
     destroy: () => {
       if (rafId) cancelAnimationFrame(rafId);
       if (layoutRafId) cancelAnimationFrame(layoutRafId);
+      if (idlePreloadId && typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
+        window.clearTimeout(idlePreloadId);
+      }
       resizeObserver?.disconnect();
       stageEl.removeEventListener('pointerdown', onPointerDown);
       stageEl.removeEventListener('pointermove', onPointerMove);

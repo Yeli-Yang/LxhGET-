@@ -154,8 +154,12 @@ object LiquidGlassViewHelper {
     }
 
     /** Enables genuine Android 12+ live cross-window Gaussian blur behind BottomSheets & Dialogs. */
-    fun enableWindowGlassBlur(window: Window?, blurRadiusPx: Int = 64) {
+    fun enableWindowGlassBlur(window: Window?, blurRadiusPx: Int = 72, dimAmount: Float = 0.28f) {
         if (window == null) return
+        runCatching {
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            window.setDimAmount(dimAmount)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             runCatching {
                 window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
@@ -163,6 +167,79 @@ object LiquidGlassViewHelper {
                     blurBehindRadius = blurRadiusPx
                 }
                 window.setBackgroundBlurRadius(blurRadiusPx)
+            }
+        }
+    }
+
+    /** Translucent inner glass card for rows/sections inside sheets & dialogs (replaces opaque bg). */
+    fun buildInnerGlassCard(
+        context: Context,
+        palette: AppPalette,
+        cornerRadiusDp: Float = 18f,
+    ): Drawable {
+        val radius = dp(context, cornerRadiusDp)
+        val strokePx = dpInt(context, 1f)
+        val topTint = if (palette.scheme == ColorScheme.DAY) {
+            (palette.surfaceStrong and 0x00FFFFFF) or (0x6E shl 24)
+        } else {
+            (palette.surface and 0x00FFFFFF) or (0x52 shl 24)
+        }
+        val botTint = if (palette.scheme == ColorScheme.DAY) {
+            (palette.surface and 0x00FFFFFF) or (0x4A shl 24)
+        } else {
+            (palette.surface and 0x00FFFFFF) or (0x34 shl 24)
+        }
+        val body = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(topTint, botTint),
+        ).apply {
+            cornerRadius = radius
+            setStroke(strokePx, palette.surfaceBorder)
+        }
+        val rim = GradientDrawable().apply {
+            cornerRadius = radius
+            setColor(Color.TRANSPARENT)
+            setStroke(strokePx, palette.surfaceHighlight)
+        }
+        return LayerDrawable(arrayOf(body, rim)).apply {
+            setLayerInset(1, strokePx, strokePx, strokePx, strokePx)
+        }
+    }
+
+    /** Rounded translucent floating dialog window background with outer margin for real Android 12+ blur. */
+    fun buildDialogWindowBackground(
+        context: Context,
+        palette: AppPalette,
+        cornerRadiusDp: Float = 28f,
+        insetHorizontalDp: Float = 16f,
+        insetVerticalDp: Float = 20f,
+    ): Drawable {
+        val sheet = buildSheetBackground(context, palette, topRadiusDp = cornerRadiusDp, allCorners = true)
+        val ih = dpInt(context, insetHorizontalDp)
+        val iv = dpInt(context, insetVerticalDp)
+        return android.graphics.drawable.InsetDrawable(sheet, ih, iv, ih, iv)
+    }
+
+    /** Liquid Glass pill for horizontal year switcher items. */
+    fun buildYearPillDrawable(
+        context: Context,
+        palette: AppPalette,
+        selected: Boolean,
+    ): Drawable {
+        val radius = dp(context, 999f)
+        val strokePx = dpInt(context, 1f)
+        return if (selected) {
+            GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(palette.segThumbTop, palette.segThumbBot),
+            ).apply {
+                cornerRadius = radius
+                setStroke(strokePx, palette.glassRim)
+            }
+        } else {
+            GradientDrawable().apply {
+                cornerRadius = radius
+                setColor(Color.TRANSPARENT)
             }
         }
     }
@@ -284,26 +361,45 @@ object LiquidGlassViewHelper {
     fun buildSheetBackground(
         context: Context,
         palette: AppPalette,
-        topRadiusDp: Float = 26f,
+        topRadiusDp: Float = 28f,
         allCorners: Boolean = false,
     ): Drawable {
         val r = dp(context, topRadiusDp)
         val strokePx = dpInt(context, 1.2f)
-        val sheetColor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            // Truly translucent so Android 12+ live window Gaussian blur shines cleanly through
-            palette.surfaceStrong
+        val topAlpha = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (palette.scheme == ColorScheme.DAY) 0xD8 else 0xC8
         } else {
-            // Slightly denser frosted sheet on pre-Android 12 without cross-window blur
-            (palette.surfaceStrong and 0x00FFFFFF) or (0xEB shl 24)
+            0xF0
         }
-        return GradientDrawable().apply {
+        val botAlpha = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (palette.scheme == ColorScheme.DAY) 0xCC else 0xBA
+        } else {
+            0xEB
+        }
+        val baseRgb = palette.bg and 0x00FFFFFF
+        val topRgb = palette.surfaceStrong and 0x00FFFFFF
+        val body = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf((topAlpha shl 24) or topRgb, (botAlpha shl 24) or baseRgb),
+        ).apply {
             if (allCorners) {
                 cornerRadius = r
             } else {
                 cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
             }
-            setColor(sheetColor)
             setStroke(strokePx, palette.surfaceBorder)
+        }
+        val highlight = GradientDrawable().apply {
+            if (allCorners) {
+                cornerRadius = r
+            } else {
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            }
+            setColor(Color.TRANSPARENT)
+            setStroke(dpInt(context, 1f), palette.surfaceHighlight)
+        }
+        return LayerDrawable(arrayOf(body, highlight)).apply {
+            setLayerInset(1, strokePx, strokePx, strokePx, if (allCorners) strokePx else 0)
         }
     }
 

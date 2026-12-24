@@ -1,6 +1,10 @@
 /v1/*
   Cache-Control: public, max-age=300, s-maxage=300, stale-while-revalidate=600
 
+/v1/years/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 

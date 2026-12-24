@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
 import cn.yeliyang.lxhwallpaper.data.AppPreferences
+import cn.yeliyang.lxhwallpaper.data.AppUpdater
 import cn.yeliyang.lxhwallpaper.data.ImageFetcher
 import cn.yeliyang.lxhwallpaper.data.ManifestRepository
 import cn.yeliyang.lxhwallpaper.wallpaper.WallpaperApplier
@@ -23,6 +24,8 @@ class LxhApp : Application() {
     lateinit var manifestRepository: ManifestRepository
         private set
     lateinit var imageFetcher: ImageFetcher
+        private set
+    lateinit var appUpdater: AppUpdater
         private set
     lateinit var wallpaperApplier: WallpaperApplier
         private set
@@ -50,6 +53,11 @@ class LxhApp : Application() {
             client = okHttpClient,
             baseUrl = BuildConfig.SITE_URL,
             cacheDir = File(cacheDir, "verified_images"),
+        )
+        appUpdater = AppUpdater(
+            client = okHttpClient,
+            baseUrl = BuildConfig.SITE_URL,
+            updatesDir = File(cacheDir, "updates"),
         )
         wallpaperApplier = WallpaperApplier(this)
         syncTrigger = WorkManagerSyncTrigger(this)

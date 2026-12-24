@@ -14,6 +14,12 @@ export interface SubjectBox {
   h: number;
 }
 
+export interface IssuePalette {
+  ambientHue: number;
+  accentHue: number;
+  accentSat: number;
+}
+
 export interface IssueItem {
   id: string;
   date: string;
@@ -27,6 +33,22 @@ export interface IssueItem {
   thumb: ImageVariant;
   display: ImageVariant;
   orig: ImageVariant;
+  palette?: IssuePalette | null;
+}
+
+export interface ArchiveYearEntry {
+  year: number;
+  label: string;
+  count: number;
+  url: string;
+  sha256: string;
+}
+
+export interface YearArchive {
+  schema_version: number;
+  year: number;
+  grouping: 'solar_term_year' | 'calendar_year';
+  issues: IssueItem[];
 }
 
 export interface AppRelease {
@@ -55,8 +77,12 @@ export interface Manifest {
   next_expected: NextExpected | null;
   notice: string | null;
   app_release: AppRelease | null;
+  archive_years: ArchiveYearEntry[];
   issues: IssueItem[];
 }
+
+const MANIFEST_CACHE_KEY = 'lxh_manifest_cache_v1';
+const yearArchiveMemoryCache = new Map<string, YearArchive>();
 
 export function safeExternalUrl(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
@@ -97,6 +123,26 @@ function parseVariant(raw: unknown): ImageVariant {
   };
 }
 
+function parsePalette(raw: unknown): IssuePalette | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const p = raw as Record<string, unknown>;
+  const ambientHue = Number(p.ambient_hue);
+  const accentHue = Number(p.accent_hue);
+  const accentSat = Number(p.accent_sat);
+  if (
+    !Number.isFinite(ambientHue) ||
+    !Number.isFinite(accentHue) ||
+    !Number.isFinite(accentSat)
+  ) {
+    return null;
+  }
+  return {
+    ambientHue: ((Math.round(ambientHue) % 360) + 360) % 360,
+    accentHue: ((Math.round(accentHue) % 360) + 360) % 360,
+    accentSat: Math.max(0, Math.min(100, Math.round(accentSat))),
+  };
+}
+
 function parseIssue(raw: unknown): IssueItem {
   if (!raw || typeof raw !== 'object') throw new Error('Invalid issue');
   const o = raw as Record<string, unknown>;
@@ -104,9 +150,16 @@ function parseIssue(raw: unknown): IssueItem {
     throw new Error('Missing required issue fields');
   }
   const sb = o.subject_box as Record<string, unknown>;
-  if (!sb || typeof sb.x !== 'number' || typeof sb.y !== 'number' || typeof sb.w !== 'number' || typeof sb.h !== 'number') {
+  if (
+    !sb ||
+    typeof sb.x !== 'number' ||
+    typeof sb.y !== 'number' ||
+    typeof sb.w !== 'number' ||
+    typeof sb.h !== 'number'
+  ) {
     throw new Error('Invalid subject_box');
   }
+  const palette = parsePalette(o.palette);
   return {
     id: o.id,
     date: o.date,
@@ -120,6 +173,31 @@ function parseIssue(raw: unknown): IssueItem {
     thumb: parseVariant(o.thumb),
     display: parseVariant(o.display),
     orig: parseVariant(o.orig),
+    ...(palette ? { palette } : {}),
+  };
+}
+
+function parseArchiveYearEntry(raw: unknown): ArchiveYearEntry {
+  if (!raw || typeof raw !== 'object') throw new Error('Invalid archive year entry');
+  const o = raw as Record<string, unknown>;
+  const year = Number(o.year);
+  const count = Number(o.count);
+  if (!Number.isInteger(year) || year < 1900 || year > 2200) {
+    throw new Error(`Invalid archive year: ${String(o.year)}`);
+  }
+  if (!Number.isInteger(count) || count < 1) {
+    throw new Error(`Invalid archive year count: ${String(o.count)}`);
+  }
+  const url = safeAssetPath(o.url, '/v1/years/');
+  if (typeof o.sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(o.sha256)) {
+    throw new Error('Invalid archive year sha256');
+  }
+  return {
+    year,
+    label: typeof o.label === 'string' && o.label.trim() ? o.label.trim() : String(year),
+    count,
+    url,
+    sha256: o.sha256.toLowerCase(),
   };
 }
 
@@ -154,7 +232,11 @@ export function parseManifest(raw: unknown): Manifest {
   let nextExpected: NextExpected | null = null;
   if (nextRaw && typeof nextRaw === 'object') {
     const n = nextRaw as Record<string, unknown>;
-    if (typeof n.date === 'string' && typeof n.window_start === 'string' && typeof n.window_end === 'string') {
+    if (
+      typeof n.date === 'string' &&
+      typeof n.window_start === 'string' &&
+      typeof n.window_end === 'string'
+    ) {
       nextExpected = {
         date: n.date,
         window_start: n.window_start,
@@ -164,6 +246,11 @@ export function parseManifest(raw: unknown): Manifest {
     }
   }
 
+  const archiveYearsRaw = obj.archive_years;
+  const archiveYears: ArchiveYearEntry[] = Array.isArray(archiveYearsRaw)
+    ? archiveYearsRaw.map(parseArchiveYearEntry).sort((a, b) => b.year - a.year)
+    : [];
+
   return {
     schema_version: 1,
     generated_at: typeof obj.generated_at === 'string' ? obj.generated_at : '',
@@ -172,8 +259,64 @@ export function parseManifest(raw: unknown): Manifest {
     next_expected: nextExpected,
     notice: typeof obj.notice === 'string' ? obj.notice : null,
     app_release: parseAppRelease(obj.app_release),
+    archive_years: archiveYears,
     issues: obj.issues.map(parseIssue),
   };
+}
+
+export function parseYearArchive(raw: unknown): YearArchive {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('Year archive response is not a JSON object');
+  }
+  const obj = raw as Record<string, unknown>;
+  if (obj.schema_version !== 1) {
+    throw new Error(`Unsupported year archive schema_version: ${String(obj.schema_version)}`);
+  }
+  const year = Number(obj.year);
+  if (!Number.isInteger(year) || year < 1900 || year > 2200) {
+    throw new Error(`Invalid year archive year: ${String(obj.year)}`);
+  }
+  if (!Array.isArray(obj.issues)) {
+    throw new Error('Year archive issues field must be an array');
+  }
+  const grouping = obj.grouping === 'calendar_year' ? 'calendar_year' : 'solar_term_year';
+  return {
+    schema_version: 1,
+    year,
+    grouping,
+    issues: obj.issues.map(parseIssue),
+  };
+}
+
+export function manifestFingerprint(m: Manifest): string {
+  const yearsSig = m.archive_years.map((y) => `${y.year}:${y.sha256.slice(0, 8)}`).join(',');
+  const relSig = m.app_release ? `${m.app_release.version_code}:${m.app_release.sha256.slice(0, 8)}` : '';
+  return `${m.generated_at}|${m.latest_issue_id ?? ''}|${m.issues.length}|${yearsSig}|${relSig}|${m.notice ?? ''}`;
+}
+
+export function loadCachedManifest(): Manifest | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(MANIFEST_CACHE_KEY);
+    if (!raw) return null;
+    return parseManifest(JSON.parse(raw));
+  } catch {
+    try {
+      window.localStorage.removeItem(MANIFEST_CACHE_KEY);
+    } catch {
+      // ignore
+    }
+    return null;
+  }
+}
+
+export function saveCachedManifest(rawObj: unknown): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(MANIFEST_CACHE_KEY, JSON.stringify(rawObj));
+  } catch {
+    // ignore storage quota/private mode errors
+  }
 }
 
 export async function fetchManifest(): Promise<Manifest> {
@@ -188,7 +331,37 @@ export async function fetchManifest(): Promise<Manifest> {
     throw new Error('站点当前返回了非 JSON 内容（可能触发了安全验证），请刷新重试');
   }
   const data: unknown = await resp.json();
-  return parseManifest(data);
+  const parsed = parseManifest(data);
+  saveCachedManifest(data);
+  return parsed;
+}
+
+export function getCachedYearArchive(url: string): YearArchive | null {
+  return yearArchiveMemoryCache.get(url) ?? null;
+}
+
+export async function fetchYearArchive(entry: ArchiveYearEntry): Promise<YearArchive> {
+  const cached = yearArchiveMemoryCache.get(entry.url);
+  if (cached) return cached;
+
+  const safeUrl = safeAssetPath(entry.url, '/v1/years/');
+  const resp = await fetch(safeUrl, {
+    headers: { Accept: 'application/json' },
+  });
+  const contentType = resp.headers.get('content-type') ?? '';
+  if (!resp.ok) {
+    throw new Error(`加载 ${entry.label} 年归档失败（HTTP ${resp.status}）`);
+  }
+  if (!contentType.toLowerCase().includes('application/json')) {
+    throw new Error('站点返回了非 JSON 内容，请稍后重试');
+  }
+  const data: unknown = await resp.json();
+  const parsed = parseYearArchive(data);
+  if (parsed.year !== entry.year) {
+    throw new Error(`归档年份不匹配（预期 ${entry.year}，实际 ${parsed.year}）`);
+  }
+  yearArchiveMemoryCache.set(entry.url, parsed);
+  return parsed;
 }
 
 export function formatBytes(bytes: number): string {

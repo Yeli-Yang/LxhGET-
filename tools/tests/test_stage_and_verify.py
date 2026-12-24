@@ -247,3 +247,117 @@ def test_stage_variants_retention_remove_apk_and_verify(tmp_path):
     c_big, out_big = run_cli(["verify", "--dist", str(out_dist), "--schema-dir", str(REPO_ROOT / "schema")])
     assert c_big == 3
     assert any("25" in e or "size" in e.lower() for e in out_big["errors"])
+
+
+def test_multi_year_solar_term_archive_cache_and_verify(tmp_path):
+    from lxh_tool.palette import extract_palette_from_image
+
+    year_schema = json.loads((REPO_ROOT / "schema" / "year-archive.schema.json").read_text(encoding="utf-8"))
+    private_dir = tmp_path / "private"
+    web_dist = _make_web_dist(tmp_path)
+    out_dist1 = tmp_path / "dist1"
+    out_dist2 = tmp_path / "dist2"
+
+    # Quick palette check on a warm orange test image
+    warm_img = tmp_path / "warm.png"
+    Image.new("RGB", (120, 240), (220, 120, 40)).save(warm_img)
+    with Image.open(warm_img) as im:
+        pal = extract_palette_from_image(im)
+    assert 0 <= pal["ambient_hue"] <= 359
+    assert 0 <= pal["accent_hue"] <= 359
+    assert 38 <= pal["accent_sat"] <= 82
+
+    # Register issues across 3 solar-term years:
+    # - 2027-01-05 xiaohan -> belongs to 2026 solar-term year!
+    # - 2026-12-22 dongzhi -> 2026 solar-term year
+    # - 2026-01-05 xiaohan -> belongs to 2025 solar-term year! (and rolling dedup drops old xiaohan from manifest.issues)
+    # - 2025-12-21 dongzhi -> 2025 solar-term year
+    # - 2024-02-04 lichun  -> 2024 solar-term year (>12 months old, still archived in /v1/years/2024.*.json!)
+    entries = [
+        ("2027-01-05-xiaohan", "2027-01-05", "小寒", "xiaohan", 31),
+        ("2026-12-22-dongzhi", "2026-12-22", "冬至", "dongzhi", 32),
+        ("2026-01-05-xiaohan", "2026-01-05", "小寒", "xiaohan", 33),
+        ("2025-12-21-dongzhi", "2025-12-21", "冬至", "dongzhi", 34),
+        ("2024-02-04-lichun", "2024-02-04", "立春", "lichun", 35),
+    ]
+    for iid, dstr, title, tkey, seed in entries:
+        p = tmp_path / f"{iid}.png"
+        generate_fixture(p, 900, 1900, seed=seed, label=iid)
+        c, out = run_cli([
+            "register", "--input", str(p), "--issue", iid, "--date", dstr,
+            "--title", title, "--term-key", tkey, "--box", "0.25,0.3,0.5,0.4",
+            "--source-credit", "官方", "--private-dir", str(private_dir),
+        ])
+        assert c == 0, out
+
+    # First stage (cold variant cache)
+    c1, out1 = run_cli([
+        "stage", "--config", str(REPO_ROOT / "config" / "project.config.json"),
+        "--web-dist", str(web_dist), "--private-dir", str(private_dir),
+        "--out", str(out_dist1), "--today", "2027-01-05",
+    ])
+    assert c1 == 0, out1
+    assert out1["data"]["archived_year_count"] == 3
+    assert out1["data"]["cache_misses"] == 5
+    assert out1["data"]["cache_hits"] == 0
+
+    m1 = json.loads((out_dist1 / "v1" / "manifest.json").read_text(encoding="utf-8"))
+    jsonschema.validate(m1, MANIFEST_SCHEMA)
+
+    # Rolling recent feed keeps newest per term_key (2027 xiaohan + 2026 dongzhi; old 2026 xiaohan deduplicated!)
+    recent_ids = [i["id"] for i in m1["issues"]]
+    assert recent_ids == ["2027-01-05-xiaohan", "2026-12-22-dongzhi"]
+    assert "palette" in m1["issues"][0]
+
+    # archive_years lists 2026, 2025, 2024 descending
+    years_meta = m1["archive_years"]
+    assert [y["year"] for y in years_meta] == [2026, 2025, 2024]
+    assert [y["count"] for y in years_meta] == [2, 2, 1]
+
+    # Verify each year JSON matches schema & solar-term year grouping
+    for ym in years_meta:
+        yfile = out_dist1 / ym["url"].lstrip("/")
+        assert yfile.exists()
+        assert hashlib.sha256(yfile.read_bytes()).hexdigest() == ym["sha256"]
+        ydata = json.loads(yfile.read_text(encoding="utf-8"))
+        jsonschema.validate(ydata, year_schema)
+        if ym["year"] == 2026:
+            assert [i["id"] for i in ydata["issues"]] == ["2027-01-05-xiaohan", "2026-12-22-dongzhi"]
+        elif ym["year"] == 2025:
+            assert [i["id"] for i in ydata["issues"]] == ["2026-01-05-xiaohan", "2025-12-21-dongzhi"]
+        elif ym["year"] == 2024:
+            assert [i["id"] for i in ydata["issues"]] == ["2024-02-04-lichun"]
+
+    # Second stage on a later date -> 100% cache hits AND deterministic identical historical year URLs/hashes!
+    c2, out2 = run_cli([
+        "stage", "--config", str(REPO_ROOT / "config" / "project.config.json"),
+        "--web-dist", str(web_dist), "--private-dir", str(private_dir),
+        "--out", str(out_dist2), "--today", "2027-01-10",
+    ])
+    assert c2 == 0, out2
+    assert out2["data"]["cache_hits"] == 5
+    assert out2["data"]["cache_misses"] == 0
+    m2 = json.loads((out_dist2 / "v1" / "manifest.json").read_text(encoding="utf-8"))
+    assert m2["archive_years"] == m1["archive_years"]
+
+    # Verify passes cleanly across all archived years
+    cv, outv = run_cli(["verify", "--dist", str(out_dist1), "--schema-dir", str(REPO_ROOT / "schema")])
+    assert cv == 0, outv
+    assert outv["data"]["checked_assets"] == 15  # 5 unique issues * 3 variants (deduplicated)
+
+    # Verify rejects tampered year archive JSON
+    y2024_path = out_dist1 / years_meta[2]["url"].lstrip("/")
+    y2024_backup = y2024_path.read_bytes()
+    y2024_path.write_bytes(y2024_backup + b" ")
+    ctamp, out_tamp = run_cli(["verify", "--dist", str(out_dist1), "--schema-dir", str(REPO_ROOT / "schema")])
+    assert ctamp == 3
+    assert any("sha256" in e.lower() for e in out_tamp["errors"])
+    y2024_path.write_bytes(y2024_backup)
+
+    # Verify rejects leaked .cache directory inside dist
+    leaked_cache = out_dist1 / ".cache" / "junk.txt"
+    leaked_cache.parent.mkdir(parents=True, exist_ok=True)
+    leaked_cache.write_text("oops", encoding="utf-8")
+    ccache, out_cache = run_cli(["verify", "--dist", str(out_dist1), "--schema-dir", str(REPO_ROOT / "schema")])
+    assert ccache == 3
+    assert any(".cache" in e for e in out_cache["errors"])
