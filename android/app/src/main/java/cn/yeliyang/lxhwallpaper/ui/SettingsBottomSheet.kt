@@ -25,6 +25,7 @@ class SettingsBottomSheet : BottomSheetDialogFragment() {
     interface Listener {
         fun onSettingsChanged()
         fun onCheckUpdateRequested()
+        fun onExcludeFromRecentsChanged(enabled: Boolean)
     }
 
     private var _binding: SheetSettingsBinding? = null
@@ -80,6 +81,7 @@ class SettingsBottomSheet : BottomSheetDialogFragment() {
         LiquidGlassViewHelper.styleRadio(binding.rbSettingsHome, palette)
 
         binding.tvKeepAliveHeading.setTextColor(palette.ink)
+        LiquidGlassViewHelper.styleSwitch(binding.swExcludeFromRecents, palette)
         binding.tvKeepAliveStatus.setTextColor(palette.inkSoft)
         binding.btnSettingsNotif.applyLiquidStyle(palette, accent = false)
         binding.btnSettingsBattery.applyLiquidStyle(palette, accent = false)
@@ -96,6 +98,7 @@ class SettingsBottomSheet : BottomSheetDialogFragment() {
             binding.swSettingsAuto.isChecked = s.autoUpdate
             binding.swUseOriginal.isChecked = s.useOriginal
             binding.swWifiOnly.isChecked = s.wifiOnly
+            binding.swExcludeFromRecents.isChecked = s.excludeFromRecents
             when (s.target ?: WallpaperTarget.BOTH) {
                 WallpaperTarget.BOTH -> binding.rbSettingsBoth.isChecked = true
                 WallpaperTarget.LOCK -> binding.rbSettingsLock.isChecked = true
@@ -132,6 +135,13 @@ class SettingsBottomSheet : BottomSheetDialogFragment() {
                 lifecycleScope.launch {
                     app.prefs.setWifiOnly(checked)
                     (activity as? Listener)?.onSettingsChanged()
+                }
+            }
+
+            binding.swExcludeFromRecents.setOnCheckedChangeListener { _, checked ->
+                lifecycleScope.launch {
+                    app.prefs.setExcludeFromRecents(checked)
+                    (activity as? Listener)?.onExcludeFromRecentsChanged(checked)
                 }
             }
         }
@@ -179,7 +189,7 @@ class SettingsBottomSheet : BottomSheetDialogFragment() {
             ""
         }
         binding.tvAbout.text =
-            "当前版本 v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})$certInfo\n\n${BuildConfig.COPYRIGHT_NOTICE}"
+            "${BuildConfig.DISPLAY_NAME} · v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})$certInfo\n\n${BuildConfig.COPYRIGHT_NOTICE}"
 
         binding.btnSettingsSite.setOnClickListener {
             runCatching {

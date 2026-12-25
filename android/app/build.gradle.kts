@@ -14,7 +14,7 @@ fun escapeForBuildConfig(value: String): String {
 
 val configFile = rootProject.file("../config/project.config.json")
 @Suppress("UNCHECKED_CAST")
-val projectCfg = JsonSlurper().parse(configFile) as Map<String, Any?>
+val projectCfg = JsonSlurper().parseText(configFile.readText(Charsets.UTF_8)) as Map<String, Any?>
 
 val cfgAppId = (projectCfg["android_application_id"] as? String) ?: "cn.yeliyang.lxhwallpaper"
 val cfgDisplayName = (projectCfg["display_name"] as? String) ?: "节气壁纸"
@@ -32,8 +32,8 @@ android {
         applicationId = cfgAppId
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
 
         resValue("string", "app_name", cfgDisplayName)
         resValue("string", "app_short_name", cfgShortName)

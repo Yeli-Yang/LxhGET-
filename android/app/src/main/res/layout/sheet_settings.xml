@@ -126,6 +126,15 @@
                 android:textSize="15sp"
                 android:textStyle="bold" />
 
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/swExcludeFromRecents"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:checked="true"
+                android:text="不在最近任务中显示（免加锁、防误划清理）"
+                android:textColor="@color/ink" />
+
             <TextView
                 android:id="@+id/tvKeepAliveStatus"
                 android:layout_width="match_parent"

@@ -462,7 +462,6 @@
                                 android:id="@+id/yearDropdownLabel"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:text="近一年"
                                 android:textColor="@color/ink"
                                 android:textSize="12.5sp"
                                 android:textStyle="bold" />

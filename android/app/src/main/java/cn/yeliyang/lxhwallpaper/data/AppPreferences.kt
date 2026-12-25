@@ -48,6 +48,7 @@ data class UserSettings(
     val dismissedUpdateVersionCode: Int = 0,
     val pendingSaveOnlyAnchor: Boolean = false,
     val schemeMode: SchemeMode = SchemeMode.AUTO,
+    val excludeFromRecents: Boolean = true,
 ) {
     fun toSyncSnapshot(): SyncStateSnapshot = SyncStateSnapshot(
         onboardingDone = onboardingDone,
@@ -81,6 +82,7 @@ class AppPreferences(private val context: Context) {
         val DISMISSED_UPDATE_CODE = intPreferencesKey("dismissed_update_code")
         val PENDING_SAVE_ONLY_ANCHOR = booleanPreferencesKey("pending_save_only_anchor")
         val SCHEME_MODE = stringPreferencesKey("scheme_mode")
+        val EXCLUDE_FROM_RECENTS = booleanPreferencesKey("exclude_from_recents")
     }
 
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { p ->
@@ -122,6 +124,7 @@ class AppPreferences(private val context: Context) {
             dismissedUpdateVersionCode = p[Keys.DISMISSED_UPDATE_CODE] ?: 0,
             pendingSaveOnlyAnchor = p[Keys.PENDING_SAVE_ONLY_ANCHOR] ?: false,
             schemeMode = schemeMode,
+            excludeFromRecents = p[Keys.EXCLUDE_FROM_RECENTS] ?: true,
         )
     }
 
@@ -245,5 +248,9 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setSchemeMode(mode: SchemeMode) {
         context.dataStore.edit { it[Keys.SCHEME_MODE] = mode.name }
+    }
+
+    suspend fun setExcludeFromRecents(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.EXCLUDE_FROM_RECENTS] = enabled }
     }
 }

@@ -11,6 +11,7 @@ import android.view.Window
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.DialogFragment
 import androidx.lifecycle.lifecycleScope
+import cn.yeliyang.lxhwallpaper.BuildConfig
 import cn.yeliyang.lxhwallpaper.LxhApp
 import cn.yeliyang.lxhwallpaper.databinding.DialogOnboardingBinding
 import cn.yeliyang.lxhwallpaper.domain.SchemeMode
@@ -92,6 +93,7 @@ class OnboardingDialogFragment : DialogFragment() {
 
         // Let the dialog window's own rounded translucent glass + Android 12+ live blur shine cleanly
         binding.onboardingRoot.background = null
+        binding.tvOnboardingEyebrow.text = "欢迎使用 ${BuildConfig.DISPLAY_NAME}"
         binding.tvOnboardingEyebrow.background = LiquidGlassViewHelper.buildPillBadge(ctx, palette.accentSoft)
         binding.tvOnboardingEyebrow.setTextColor(palette.accent)
         binding.tvOnboardingTitle.setTextColor(palette.ink)

@@ -1,5 +1,6 @@
 package cn.yeliyang.lxhwallpaper.ui
 
+import android.app.ActivityManager
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -72,7 +73,9 @@ class MainActivity :
     private lateinit var adapter: GalleryAdapter
 
     private var currentManifest: Manifest? = null
-    private var selectedArchiveYear: Int? = null // null = "近一年"
+    private var selectedArchiveYear: Int? = null
+    private var loadedArchiveYear: Int? = null
+    private var loadedArchiveSha: String? = null
     private var activeGalleryIssues: List<IssueItem> = emptyList()
     private var yearSwitchSeq: Int = 0
     private var yearPopup: PopupWindow? = null
@@ -83,6 +86,7 @@ class MainActivity :
     private var pendingInstallApkFile: File? = null
 
     private var schemeMode: SchemeMode = SchemeMode.AUTO
+    private var excludeFromRecents: Boolean = true
     private var paletteSeed: PaletteSeed = ThemeEngine.DEFAULT_SEED
     private var latestArtworkBitmap: android.graphics.Bitmap? = null
     private var activePalette: AppPalette = ThemeEngine.buildPalette(
@@ -199,13 +203,15 @@ class MainActivity :
             }
         }
 
-        // Apply initial Liquid Glass palette & today's Chinese lunar date immediately
+        // Apply initial Liquid Glass palette, recent-task visibility, & today's lunar date
+        applyExcludeFromRecents(excludeFromRecents)
         refreshTodayLunarDate()
         applyVisualTheme(animateThumb = false)
 
         lifecycleScope.launch {
             val settings = app.prefs.current()
             schemeMode = settings.schemeMode
+            applyExcludeFromRecents(settings.excludeFromRecents)
             applyVisualTheme(animateThumb = false)
 
             settings.cachedManifestJson?.let { raw ->
@@ -224,6 +230,7 @@ class MainActivity :
 
     override fun onStart() {
         super.onStart()
+        applyExcludeFromRecents(excludeFromRecents)
         refreshTodayLunarDate()
         if (schemeMode == SchemeMode.AUTO) {
             applyVisualTheme(animateThumb = false)
@@ -247,20 +254,17 @@ class MainActivity :
     }
 
     /**
-     * Clicking 「嘿·节气」 dismisses any open year dropdown, resets the archive filter
-     * back to 「近一年」, and smoothly scrolls back to the latest solar-term hero card.
+     * Clicking 「嘿·节气」 dismisses any open year dropdown, switches back to the newest
+     * solar-term year, and smoothly scrolls back to the latest solar-term hero card.
      */
     private fun resetToDefaultHome() {
         yearPopup?.dismiss()
         yearPopup = null
 
         val manifest = currentManifest
-        if (manifest != null && selectedArchiveYear != null) {
-            yearSwitchSeq++
-            selectedArchiveYear = null
-            activeGalleryIssues = manifest.issues
-            renderYearDropdownTrigger(manifest.archiveYears)
-            updateGalleryDisplay(manifest.issues, manifest.latestIssue()?.id)
+        val newestYear = manifest?.archiveYears?.firstOrNull()?.year
+        if (newestYear != null && selectedArchiveYear != newestYear) {
+            selectArchiveYear(newestYear)
         }
 
         binding.mainScrollView.smoothScrollTo(0, 0)
@@ -435,13 +439,9 @@ class MainActivity :
             return
         }
         binding.yearDropdownBtn.visibility = View.VISIBLE
-        val yr = selectedArchiveYear
-        binding.yearDropdownLabel.text = if (yr == null) {
-            "近一年"
-        } else {
-            val matched = archiveYears.firstOrNull { it.year == yr }
-            "${matched?.label ?: yr.toString()} 年"
-        }
+        val yr = selectedArchiveYear ?: archiveYears.first().year
+        val matched = archiveYears.firstOrNull { it.year == yr } ?: archiveYears.first()
+        binding.yearDropdownLabel.text = "${matched.label} 年"
     }
 
     private fun showYearDropdownMenu() {
@@ -466,8 +466,9 @@ class MainActivity :
             setPadding(padOuter, padOuter, padOuter, padOuter)
         }
 
-        fun addOption(primaryText: String, metaText: String, year: Int?) {
-            val selected = selectedArchiveYear == year
+        val activeYear = selectedArchiveYear ?: archiveYears.first().year
+        fun addOption(primaryText: String, metaText: String, year: Int) {
+            val selected = activeYear == year
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -503,7 +504,6 @@ class MainActivity :
             listCol.addView(row)
         }
 
-        addOption("近一年", "滚动一年", null)
         for (entry in archiveYears) {
             addOption("${entry.label} 年", "${entry.count} 期", entry.year)
         }
@@ -554,37 +554,46 @@ class MainActivity :
         popup.showAsDropDown(binding.yearDropdownBtn, xOff, yOff)
     }
 
-    private fun selectArchiveYear(year: Int?) {
+    private fun selectArchiveYear(year: Int) {
         val manifest = currentManifest ?: return
-        if (year == selectedArchiveYear) return
-
-        if (year == null) {
-            yearSwitchSeq++
-            selectedArchiveYear = null
-            activeGalleryIssues = manifest.issues
-            renderYearDropdownTrigger(manifest.archiveYears)
-            updateGalleryDisplay(manifest.issues, manifest.latestIssue()?.id)
-            return
-        }
-
         val entry = manifest.archiveYears.firstOrNull { it.year == year } ?: return
-        val reqSeq = ++yearSwitchSeq
+        if (year == selectedArchiveYear && loadedArchiveYear == year && loadedArchiveSha == entry.sha256) return
+
+        val prevYear = selectedArchiveYear
         selectedArchiveYear = year
         renderYearDropdownTrigger(manifest.archiveYears)
+        loadArchiveYear(entry, manifest.latestIssue()?.id, fallbackYear = prevYear, silent = false)
+    }
 
+    private fun loadArchiveYear(
+        entry: ArchiveYearEntry,
+        latestIssueId: String?,
+        fallbackYear: Int?,
+        silent: Boolean,
+    ) {
+        val reqSeq = ++yearSwitchSeq
         lifecycleScope.launch {
             when (val res = app.manifestRepository.fetchYearArchive(entry)) {
                 is YearArchiveFetchResult.Success -> {
                     if (reqSeq != yearSwitchSeq) return@launch
+                    selectedArchiveYear = entry.year
+                    loadedArchiveYear = entry.year
+                    loadedArchiveSha = entry.sha256
                     activeGalleryIssues = res.archive.issues
-                    updateGalleryDisplay(res.archive.issues, manifest.latestIssue()?.id)
+                    renderYearDropdownTrigger(currentManifest?.archiveYears.orEmpty())
+                    updateGalleryDisplay(res.archive.issues, latestIssueId)
                 }
                 else -> {
                     if (reqSeq != yearSwitchSeq) return@launch
-                    selectedArchiveYear = null
-                    activeGalleryIssues = manifest.issues
-                    renderYearDropdownTrigger(manifest.archiveYears)
-                    toast("加载 ${entry.label} 年归档失败，请稍后重试")
+                    if (!silent) {
+                        selectedArchiveYear = fallbackYear ?: currentManifest?.archiveYears?.firstOrNull()?.year
+                        renderYearDropdownTrigger(currentManifest?.archiveYears.orEmpty())
+                        toast("加载 ${entry.label} 年归档失败，请稍后重试")
+                    } else if (activeGalleryIssues.isEmpty()) {
+                        val fallbackIssues = currentManifest?.issues.orEmpty()
+                        activeGalleryIssues = fallbackIssues
+                        updateGalleryDisplay(fallbackIssues, latestIssueId)
+                    }
                 }
             }
         }
@@ -719,6 +728,18 @@ class MainActivity :
         lifecycleScope.launch {
             rearmScheduleFromCurrentManifest()
             currentManifest?.let { renderManifest(it) }
+        }
+    }
+
+    override fun onExcludeFromRecentsChanged(enabled: Boolean) {
+        applyExcludeFromRecents(enabled)
+    }
+
+    private fun applyExcludeFromRecents(exclude: Boolean) {
+        excludeFromRecents = exclude
+        runCatching {
+            val am = getSystemService(ActivityManager::class.java) ?: return
+            am.appTasks.forEach { task -> task.setExcludeFromRecents(exclude) }
         }
     }
 
@@ -873,18 +894,28 @@ class MainActivity :
             binding.heroSyncInfo.text = if (settings.autoUpdate) "自动同步已开启 · $nextStr" else "自动同步已关闭"
             binding.heroSyncInfo.visibility = View.VISIBLE
 
-            // Keep selected historical year valid across manifest refresh, otherwise show "近一年"
-            val yearStillValid = selectedArchiveYear != null &&
-                manifest.archiveYears.any { it.year == selectedArchiveYear }
-            if (!yearStillValid) {
+            // Default directly to the newest solar-term year (no "近一年" option in vertical library)
+            val years = manifest.archiveYears
+            if (years.isEmpty()) {
                 selectedArchiveYear = null
+                loadedArchiveYear = null
+                loadedArchiveSha = null
                 activeGalleryIssues = manifest.issues
+                renderYearDropdownTrigger(emptyList())
+                updateGalleryDisplay(manifest.issues, latest.id)
+            } else {
+                val targetEntry = years.firstOrNull { it.year == selectedArchiveYear } ?: years.first()
+                selectedArchiveYear = targetEntry.year
+                renderYearDropdownTrigger(years)
+                if (loadedArchiveYear == targetEntry.year && loadedArchiveSha == targetEntry.sha256 && activeGalleryIssues.isNotEmpty()) {
+                    updateGalleryDisplay(activeGalleryIssues, latest.id)
+                } else {
+                    if (activeGalleryIssues.isEmpty()) {
+                        updateGalleryDisplay(manifest.issues, latest.id)
+                    }
+                    loadArchiveYear(targetEntry, latest.id, fallbackYear = loadedArchiveYear, silent = true)
+                }
             }
-            renderYearDropdownTrigger(manifest.archiveYears)
-            updateGalleryDisplay(
-                if (selectedArchiveYear == null) manifest.issues else activeGalleryIssues,
-                latest.id,
-            )
         }
     }
 
