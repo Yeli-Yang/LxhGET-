@@ -35,8 +35,8 @@ android {
         applicationId = cfgAppId
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.2.1"
 
         resValue("string", "app_name", cfgDisplayName)
         resValue("string", "app_short_name", cfgShortName)
