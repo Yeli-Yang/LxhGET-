@@ -622,3 +622,131 @@ def test_verify_checks_ios_latest_consistency_and_reverse_orphans(tmp_path):
 
     # Clean again after removing orphans
     assert run_cli(["verify", "--dist", str(out_dist), "--schema-dir", str(REPO_ROOT / "schema")])[0] == 0
+
+
+def test_split_site_and_content_modes_stage_and_verify(tmp_path):
+    private_dir = tmp_path / "private"
+    web_dist = _make_web_dist(tmp_path)
+    site_dist = tmp_path / "dist_site"
+    content_dist = tmp_path / "dist_content"
+    full_dist = tmp_path / "dist_full"
+
+    # Seed one registered issue AND one signed APK release
+    img = tmp_path / "sample.png"
+    generate_fixture(img, 1000, 1200, seed=77, label="Split Mode")
+    assert run_cli([
+        "register", "--input", str(img), "--issue", "2026-12-22-dongzhi",
+        "--date", "2026-12-22", "--title", "冬至", "--term-key", "dongzhi",
+        "--box", "0.25,0.25,0.5,0.5", "--source-credit", "官方", "--private-dir", str(private_dir),
+    ])[0] == 0
+
+    rel_dir = private_dir / "releases"
+    rel_dir.mkdir(parents=True, exist_ok=True)
+    apk_bytes = b"PK\x03\x04fake-signed-apk-v122"
+    (rel_dir / "lxh-wallpaper-1.2.2.apk").write_bytes(apk_bytes)
+    (rel_dir / "release.json").write_text(json.dumps({
+        "version_code": 5,
+        "version_name": "1.2.2",
+        "apk_filename": "lxh-wallpaper-1.2.2.apk",
+        "min_sdk": 26,
+        "notes": "双 Worker 路径分治",
+        "published_at": "2026-12-28T08:00:00Z",
+    }), encoding="utf-8")
+
+    # 1. Site mode: stages web shell + APK + v1/app-release.json, NO issues/manifests
+    c_site, out_site = run_cli([
+        "stage", "--mode", "site",
+        "--config", str(REPO_ROOT / "config" / "project.config.json"),
+        "--web-dist", str(web_dist), "--private-dir", str(private_dir),
+        "--out", str(site_dist), "--today", "2026-12-28",
+    ])
+    assert c_site == 0, out_site
+    assert out_site["data"]["mode"] == "site"
+    assert out_site["data"]["has_app_release"] is True
+    assert (site_dist / "index.html").exists()
+    assert (site_dist / "v1" / "app-release.json").exists()
+    assert not (site_dist / "v1" / "manifest.json").exists()
+    assert not (site_dist / "assets" / "issues").exists()
+
+    app_rel_schema = json.loads((REPO_ROOT / "schema" / "app-release.schema.json").read_text(encoding="utf-8"))
+    app_rel_doc = json.loads((site_dist / "v1" / "app-release.json").read_text(encoding="utf-8"))
+    jsonschema.validate(app_rel_doc, app_rel_schema)
+    assert app_rel_doc["app_release"]["version_name"] == "1.2.2"
+    assert app_rel_doc["app_release"]["sha256"] == hashlib.sha256(apk_bytes).hexdigest()
+
+    c_vsite, out_vsite = run_cli([
+        "verify", "--mode", "site", "--dist", str(site_dist), "--schema-dir", str(REPO_ROOT / "schema"),
+    ])
+    assert c_vsite == 0, out_vsite
+
+    # Site mode rejects leaked content manifest
+    (site_dist / "v1" / "manifest.json").write_text("{}", encoding="utf-8")
+    c_vsite_bad, out_vsite_bad = run_cli([
+        "verify", "--mode", "site", "--dist", str(site_dist), "--schema-dir", str(REPO_ROOT / "schema"),
+    ])
+    assert c_vsite_bad == 3
+    assert any("leaked into site dist" in e for e in out_vsite_bad["errors"])
+    (site_dist / "v1" / "manifest.json").unlink()
+
+    # Site mode requires --web-dist
+    c_no_web, _ = run_cli([
+        "stage", "--mode", "site",
+        "--config", str(REPO_ROOT / "config" / "project.config.json"),
+        "--private-dir", str(private_dir), "--out", str(tmp_path / "no_web"),
+    ])
+    assert c_no_web == 2
+
+    # 2. Content mode: does NOT require --web-dist, ignores releases/, emits _headers + manifest(app_release=null)
+    c_cont, out_cont = run_cli([
+        "stage", "--mode", "content",
+        "--config", str(REPO_ROOT / "config" / "project.config.json"),
+        "--private-dir", str(private_dir),
+        "--out", str(content_dist), "--today", "2026-12-28",
+    ])
+    assert c_cont == 0, out_cont
+    assert out_cont["data"]["mode"] == "content"
+    assert out_cont["data"]["has_app_release"] is False
+    assert (content_dist / "_headers").exists()
+    assert (content_dist / "v1" / "manifest.json").exists()
+    assert (content_dist / "v1" / "ios" / "latest.json").exists()
+    assert not (content_dist / "index.html").exists()
+    assert not (content_dist / "v1" / "app-release.json").exists()
+    assert not (content_dist / "downloads").exists()
+
+    cont_manifest = json.loads((content_dist / "v1" / "manifest.json").read_text(encoding="utf-8"))
+    assert cont_manifest["app_release"] is None
+
+    c_vcont, out_vcont = run_cli([
+        "verify", "--mode", "content", "--dist", str(content_dist), "--schema-dir", str(REPO_ROOT / "schema"),
+    ])
+    assert c_vcont == 0, out_vcont
+
+    # Content mode rejects leaked index.html
+    (content_dist / "index.html").write_text("<html></html>", encoding="utf-8")
+    c_vcont_bad, out_vcont_bad = run_cli([
+        "verify", "--mode", "content", "--dist", str(content_dist), "--schema-dir", str(REPO_ROOT / "schema"),
+    ])
+    assert c_vcont_bad == 3
+    assert any("leaked into content dist" in e for e in out_vcont_bad["errors"])
+    (content_dist / "index.html").unlink()
+
+    # 3. Full mode writes both manifest.json and v1/app-release.json consistently and catches drift
+    assert run_cli([
+        "stage", "--mode", "full",
+        "--config", str(REPO_ROOT / "config" / "project.config.json"),
+        "--web-dist", str(web_dist), "--private-dir", str(private_dir),
+        "--out", str(full_dist), "--today", "2026-12-28",
+    ])[0] == 0
+    assert (full_dist / "v1" / "app-release.json").exists()
+    assert run_cli([
+        "verify", "--mode", "full", "--dist", str(full_dist), "--schema-dir", str(REPO_ROOT / "schema"),
+    ])[0] == 0
+
+    tampered = json.loads((full_dist / "v1" / "app-release.json").read_text(encoding="utf-8"))
+    tampered["app_release"] = None
+    (full_dist / "v1" / "app-release.json").write_text(json.dumps(tampered), encoding="utf-8")
+    c_drift, out_drift = run_cli([
+        "verify", "--mode", "full", "--dist", str(full_dist), "--schema-dir", str(REPO_ROOT / "schema"),
+    ])
+    assert c_drift == 3
+    assert any("app-release.json" in e for e in out_drift["errors"])

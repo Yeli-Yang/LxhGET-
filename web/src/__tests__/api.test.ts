@@ -1,10 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   fetchManifest,
+  fetchOptionalAppRelease,
   formatBytes,
+  getAppReleaseCacheKey,
   getFriendlyApkFilename,
   getManifestCacheKey,
   manifestFingerprint,
+  mergeAppRelease,
+  parseAppReleaseDocument,
   parseManifest,
   parseYearArchive,
   safeExternalUrl,
@@ -159,6 +163,64 @@ describe('manifest parsing and sanitization', () => {
       expect(parsed.latest_issue_id).toBe('2026-12-22-dongzhi');
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(fetchMock).toHaveBeenCalledWith('/v1/manifest.json');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('fetches optional /v1/app-release.json, overrides manifest.app_release, and falls back cleanly on 404', async () => {
+    expect(getAppReleaseCacheKey('lxh-solar-terms')).toBe('lxh-solar-terms_app_release_cache_v1');
+
+    const releaseDoc = {
+      schema_version: 1,
+      generated_at: '2026-12-28T08:00:00Z',
+      site_url: 'https://lxh.yeliyang.cn',
+      app_release: {
+        version_code: 5,
+        version_name: '1.2.2',
+        apk_url: '/downloads/app/lxh-wallpaper-1.2.2.a1b2c3d4.apk',
+        sha256: 'f'.repeat(64),
+        size_bytes: 2_300_000,
+        min_sdk: 26,
+        notes: 'Split worker site release',
+      },
+    };
+    const parsedDoc = parseAppReleaseDocument(releaseDoc);
+    expect(parsedDoc?.version_name).toBe('1.2.2');
+
+    const baseManifest = parseManifest(VALID_MANIFEST);
+    expect(baseManifest.app_release).toBeNull();
+
+    const fetchOk = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: (k: string) => (k.toLowerCase() === 'content-type' ? 'application/json; charset=utf-8' : null) },
+      json: async () => releaseDoc,
+    }));
+    vi.stubGlobal('fetch', fetchOk);
+    try {
+      const res = await fetchOptionalAppRelease('lxh-solar-terms');
+      expect(res.ok).toBe(true);
+      const merged = mergeAppRelease(baseManifest, res);
+      expect(merged.app_release?.version_name).toBe('1.2.2');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    const fetch404 = vi.fn(async () => ({
+      ok: false,
+      status: 404,
+      headers: { get: () => 'text/plain' },
+    }));
+    vi.stubGlobal('fetch', fetch404);
+    try {
+      const res404 = await fetchOptionalAppRelease('lxh-solar-terms');
+      expect(res404.ok).toBe(false);
+      const manifestWithRel = parseManifest({
+        ...VALID_MANIFEST,
+        app_release: releaseDoc.app_release,
+      });
+      expect(mergeAppRelease(manifestWithRel, res404).app_release?.version_name).toBe('1.2.2');
     } finally {
       vi.unstubAllGlobals();
     }

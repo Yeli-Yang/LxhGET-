@@ -1,4 +1,4 @@
-"""Generate local-only multi-device lockscreen QA preview sheet for Hermes."""
+"""Generate local-only multi-device lockscreen QA preview sheet for content review."""
 
 from __future__ import annotations
 

@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lxh.yeliyang.cn/schema/app-release.schema.json",
+  "title": "LxhGET Public App Release v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "generated_at", "site_url", "app_release"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "generated_at": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" },
+    "site_url": { "type": "string", "pattern": "^https://.+" },
+    "app_release": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["version_code", "version_name", "apk_url", "sha256", "size_bytes", "min_sdk", "notes"],
+      "properties": {
+        "version_code": { "type": "integer", "minimum": 1 },
+        "version_name": { "type": "string", "minLength": 1 },
+        "apk_url": { "type": "string", "pattern": "^/downloads/app/[a-zA-Z0-9._-]+\\.apk$" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "size_bytes": { "type": "integer", "minimum": 1, "maximum": 26214400 },
+        "min_sdk": { "type": "integer", "minimum": 21 },
+        "notes": { "type": "string" },
+        "published_at": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" }
+      }
+    }
+  }
+}

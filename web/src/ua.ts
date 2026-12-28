@@ -1,10 +1,6 @@
-export function detectInAppBrowser(userAgent: string): string | null {
+export function detectInAppBrowser(userAgent: string): boolean {
   const ua = userAgent || '';
-  if (/xhslink|xiaohongshu|\bdiscover\//i.test(ua)) return '小红书';
-  if (/MicroMessenger/i.test(ua)) return '微信';
-  if (/\bQQ\/|\bMQQBrowser\/.*QQ/i.test(ua)) return 'QQ';
-  if (/Weibo/i.test(ua)) return '微博';
-  return null;
+  return /MicroMessenger|MQQBrowser\/.*QQ|\bQQ\/|Weibo|xhslink|\bdiscover\/|; wv\)/i.test(ua);
 }
 
 export function isIosUserAgent(userAgent: string): boolean {

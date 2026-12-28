@@ -814,7 +814,7 @@ export class AppShell {
     if (inApp && !isIos) {
       const tip = el('aside', 'inapp-pill');
       tip.append(
-        el('span', undefined, `当前在${inApp}内置浏览器中，下载安装包请点右上角「···」选「在浏览器打开」`),
+        el('span', undefined, '当前在应用内置浏览器中，下载安装包请点右上角「···」选「在浏览器打开」'),
       );
       const dismiss = el('button', 'inapp-dismiss', '知道了');
       dismiss.type = 'button';
@@ -883,7 +883,7 @@ export class AppShell {
     }
   }
 
-  private renderHome(main: HTMLElement, inApp: string | null): void {
+  private renderHome(main: HTMLElement, inApp: boolean): void {
     const isSolar = this.isSolarTermsMode();
     let pendingCarouselMount: (() => void) | null = null;
 

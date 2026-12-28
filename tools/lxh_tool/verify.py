@@ -13,6 +13,7 @@ from lxh_tool.register import sha256_file
 MAX_CF_ASSET_BYTES = 25 * 1024 * 1024  # 25 MiB Cloudflare Workers Static Assets ceiling
 WARN_CF_FREE_FILES = 16_000
 MAX_CF_FREE_FILES = 20_000
+VALID_VERIFY_MODES = ("full", "site", "content")
 
 FORBIDDEN_DIRS = {"qa", "keys", ".cache"}
 FORBIDDEN_EXTS = {".jks", ".keystore", ".p12", ".pfx", ".pem", ".key"}
@@ -113,8 +114,57 @@ def _verify_ios_latest_consistency(
             )
 
 
-def verify_dist(dist_dir: Path, schema_dir: Path) -> tuple[dict[str, Any], list[str], list[str]]:
+def _verify_app_release_asset(
+    app_rel: Any,
+    dist_dir: Path,
+    referenced_apk_files: set[str],
+    errors: list[str],
+) -> None:
+    if not isinstance(app_rel, dict):
+        return
+    apk_rel = app_rel["apk_url"].lstrip("/")
+    referenced_apk_files.add(apk_rel)
+    apk_file = dist_dir / apk_rel
+    if not apk_file.exists():
+        errors.append(f"Missing staged APK: {apk_rel}")
+        return
+    actual_size = apk_file.stat().st_size
+    if actual_size != app_rel["size_bytes"]:
+        errors.append(f"APK size mismatch for {apk_rel}")
+    actual_sha = sha256_file(apk_file)
+    if actual_sha != app_rel["sha256"]:
+        errors.append(f"APK SHA256 mismatch for {apk_rel}")
+
+
+def _load_and_validate_app_release_doc(
+    app_release_path: Path,
+    schema_dir: Path,
+    errors: list[str],
+) -> dict[str, Any] | None:
+    try:
+        doc = json.loads(app_release_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        errors.append(f"v1/app-release.json JSON parse failed: {exc}")
+        return None
+    app_rel_schema_path = schema_dir / "app-release.schema.json"
+    if app_rel_schema_path.exists():
+        app_rel_schema = json.loads(app_rel_schema_path.read_text(encoding="utf-8"))
+        try:
+            jsonschema.validate(doc, app_rel_schema)
+        except jsonschema.ValidationError as exc:
+            errors.append(f"v1/app-release.json schema validation failed: {exc.message}")
+    return doc
+
+
+def verify_dist(
+    dist_dir: Path,
+    schema_dir: Path,
+    mode: str = "full",
+) -> tuple[dict[str, Any], list[str], list[str]]:
     """Verify staged dist/ integrity, schemas, hashes, image decodability, size limits, and zero leaks."""
+    if mode not in VALID_VERIFY_MODES:
+        raise ValueError(f"Invalid verify mode {mode!r}; expected one of {VALID_VERIFY_MODES}")
+
     errors: list[str] = []
     warnings: list[str] = []
 
@@ -160,12 +210,62 @@ def verify_dist(dist_dir: Path, schema_dir: Path) -> tuple[dict[str, Any], list[
             f"Staged dist file count ({file_count}) is approaching Cloudflare Workers Free 20,000 file limit"
         )
 
+    referenced_apk_files: set[str] = set()
+
+    if mode == "site":
+        if not (dist_dir / "index.html").exists():
+            errors.append("Missing required site shell file: index.html")
+
+        app_release_path = dist_dir / "v1" / "app-release.json"
+        app_rel_obj: dict[str, Any] | None = None
+        if not app_release_path.exists():
+            errors.append("Missing required file: v1/app-release.json")
+        else:
+            doc = _load_and_validate_app_release_doc(app_release_path, schema_dir, errors)
+            if isinstance(doc, dict):
+                app_rel_obj = doc.get("app_release")
+                _verify_app_release_asset(app_rel_obj, dist_dir, referenced_apk_files, errors)
+
+        for rel in all_dist_files:
+            if (
+                rel.startswith("assets/issues/")
+                or rel == "v1/manifest.json"
+                or rel.startswith("v1/years/")
+                or rel.startswith("v1/ios/")
+            ):
+                errors.append(f"Content-worker file leaked into site dist: {rel}")
+            elif rel.startswith("downloads/app/") and rel not in referenced_apk_files:
+                errors.append(f"Orphan file in dist/downloads/app not referenced by v1/app-release.json: {rel}")
+
+        return (
+            {
+                "mode": mode,
+                "dist": str(dist_dir.resolve()),
+                "file_count": file_count,
+                "has_app_release": isinstance(app_rel_obj, dict),
+                "checked_assets": len(referenced_apk_files),
+            },
+            warnings,
+            errors,
+        )
+
+    if mode == "content":
+        if not (dist_dir / "_headers").exists():
+            errors.append("Missing required content headers file: _headers")
+        for rel in all_dist_files:
+            if (
+                rel == "index.html"
+                or rel == "v1/app-release.json"
+                or rel.startswith("downloads/app/")
+            ):
+                errors.append(f"Site-worker file leaked into content dist: {rel}")
+
     manifest_path = dist_dir / "v1" / "manifest.json"
     ios_path = dist_dir / "v1" / "ios" / "latest.json"
 
     if not manifest_path.exists():
         errors.append("Missing required file: v1/manifest.json")
-        return {"file_count": file_count}, warnings, errors
+        return {"mode": mode, "file_count": file_count}, warnings, errors
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     manifest_schema = json.loads((schema_dir / "manifest.schema.json").read_text(encoding="utf-8"))
@@ -187,7 +287,6 @@ def verify_dist(dist_dir: Path, schema_dir: Path) -> tuple[dict[str, Any], list[
 
     checked_paths: set[str] = set()
     referenced_year_files: set[str] = set()
-    referenced_apk_files: set[str] = set()
     _verify_issue_assets(manifest.get("issues", []), dist_dir, checked_paths, errors)
 
     # Verify per-year archive JSON files and all referenced historical assets
@@ -227,21 +326,19 @@ def verify_dist(dist_dir: Path, schema_dir: Path) -> tuple[dict[str, Any], list[
             )
         _verify_issue_assets(yr_data.get("issues", []), dist_dir, checked_paths, errors)
 
-    # Verify optional APK release
     app_rel = manifest.get("app_release")
-    if isinstance(app_rel, dict):
-        apk_rel = app_rel["apk_url"].lstrip("/")
-        referenced_apk_files.add(apk_rel)
-        apk_file = dist_dir / apk_rel
-        if not apk_file.exists():
-            errors.append(f"Missing staged APK: {apk_rel}")
-        else:
-            actual_size = apk_file.stat().st_size
-            if actual_size != app_rel["size_bytes"]:
-                errors.append(f"APK size mismatch for {apk_rel}")
-            actual_sha = sha256_file(apk_file)
-            if actual_sha != app_rel["sha256"]:
-                errors.append(f"APK SHA256 mismatch for {apk_rel}")
+    if mode == "content":
+        if app_rel is not None:
+            errors.append(
+                "content mode manifest.json must set app_release to null (APK downloads belong to site worker)"
+            )
+    else:
+        _verify_app_release_asset(app_rel, dist_dir, referenced_apk_files, errors)
+        app_release_path = dist_dir / "v1" / "app-release.json"
+        if app_release_path.exists():
+            doc = _load_and_validate_app_release_doc(app_release_path, schema_dir, errors)
+            if isinstance(doc, dict) and doc.get("app_release") != app_rel:
+                errors.append("v1/app-release.json app_release does not match v1/manifest.json app_release")
 
     # Reverse orphan scan across managed staged directories
     for rel in all_dist_files:
@@ -249,11 +346,12 @@ def verify_dist(dist_dir: Path, schema_dir: Path) -> tuple[dict[str, Any], list[
             errors.append(f"Orphan file in dist/assets/issues not referenced by manifest: {rel}")
         elif rel.startswith("v1/years/") and rel not in referenced_year_files:
             errors.append(f"Orphan file in dist/v1/years not referenced by manifest.archive_years: {rel}")
-        elif rel.startswith("downloads/app/") and rel not in referenced_apk_files:
+        elif mode == "full" and rel.startswith("downloads/app/") and rel not in referenced_apk_files:
             errors.append(f"Orphan file in dist/downloads/app not referenced by manifest.app_release: {rel}")
 
     return (
         {
+            "mode": mode,
             "dist": str(dist_dir.resolve()),
             "file_count": file_count,
             "checked_assets": len(checked_paths),

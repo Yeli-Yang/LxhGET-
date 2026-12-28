@@ -46,18 +46,34 @@ jobs:
           python-version: '3.12'
       - name: Install Python CLI for end-to-end stage & verify
         run: pip install -e tools
-      - name: End-to-end synthetic stage & verify with built web/dist
+      - name: End-to-end synthetic stage & verify (full, site, and content modes)
         run: |
           TMP_PRIV=$(mktemp -d)
           TMP_DIST=$(mktemp -d)
-          trap 'rm -rf "$TMP_PRIV" "$TMP_DIST"' EXIT
+          TMP_SITE=$(mktemp -d)
+          TMP_CONTENT=$(mktemp -d)
+          trap 'rm -rf "$TMP_PRIV" "$TMP_DIST" "$TMP_SITE" "$TMP_CONTENT"' EXIT
           lxh-tool gen-fixtures --private-dir "$TMP_PRIV" --count 4
           lxh-tool stage \
+            --mode full \
             --config config/project.config.json \
             --web-dist web/dist \
             --private-dir "$TMP_PRIV" \
             --out "$TMP_DIST"
-          lxh-tool verify --dist "$TMP_DIST" --schema-dir schema
+          lxh-tool verify --mode full --dist "$TMP_DIST" --schema-dir schema
+          lxh-tool stage \
+            --mode site \
+            --config config/project.config.json \
+            --web-dist web/dist \
+            --private-dir "$TMP_PRIV" \
+            --out "$TMP_SITE"
+          lxh-tool verify --mode site --dist "$TMP_SITE" --schema-dir schema
+          lxh-tool stage \
+            --mode content \
+            --config config/project.config.json \
+            --private-dir "$TMP_PRIV" \
+            --out "$TMP_CONTENT"
+          lxh-tool verify --mode content --dist "$TMP_CONTENT" --schema-dir schema
 
   android:
     name: Android Unit Tests, Lint & APK Gate

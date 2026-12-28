@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://lxh.yeliyang.cn/schema/cli-output.schema.json",
-  "title": "LxhGET Hermes CLI Structured Output",
+  "title": "LxhGET Publishing CLI Structured Output",
   "type": "object",
   "additionalProperties": false,
   "required": ["ok", "command", "exit_code", "warnings", "errors", "data"],

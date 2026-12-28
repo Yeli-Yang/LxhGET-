@@ -32,10 +32,12 @@ __pycache__/
 .pytest_cache/
 *.egg-info/
 
-# Node / Web
+# Node / Web / Content Workers
 web/node_modules/
 web/dist/
 web/.wrangler/
+content/dist/
+content/.wrangler/
 
 # Android / Gradle
 android/.gradle/
@@ -44,7 +46,6 @@ android/build/
 android/app/build/
 android/.idea/
 *.iml
-.superpowers/
 
 # OS
 .DS_Store

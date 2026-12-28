@@ -358,4 +358,69 @@ class ManifestRepositoryTest {
         val tampered = repo.fetchYearArchive(tamperedEntry)
         assertTrue("Expected InvalidPayload on SHA mismatch, got $tampered", tampered is YearArchiveFetchResult.InvalidPayload)
     }
+
+    @Test
+    fun fetchesAppReleaseDocumentAndFallsBackOn404OrHtmlChallenge() = runTest {
+        val releaseDoc = """
+            {
+              "schema_version": 1,
+              "generated_at": "2026-12-28T08:00:00Z",
+              "site_url": "https://lxh.yeliyang.cn",
+              "app_release": {
+                "version_code": 5,
+                "version_name": "1.2.2",
+                "apk_url": "/downloads/app/lxh-wallpaper-1.2.2.a1b2c3d4.apk",
+                "sha256": "${"f".repeat(64)}",
+                "size_bytes": 2300000,
+                "min_sdk": 26,
+                "notes": "双 Worker 路径分治"
+              }
+            }
+        """.trimIndent()
+        val fallback = AppRelease(
+            versionCode = 4,
+            versionName = "1.2.1",
+            apkUrl = "/downloads/app/lxh-wallpaper-1.2.1.12345678.apk",
+            sha256 = "e".repeat(64),
+            sizeBytes = 2200000,
+            minSdk = 26,
+            notes = "old",
+        )
+
+        // 1. Site Worker /v1/app-release.json overrides manifest fallback
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "application/json; charset=utf-8")
+                .setBody(releaseDoc),
+        )
+        val resolved = repo.resolveAppRelease(manifestFallback = fallback, forceNetwork = true)
+        assertEquals(5, resolved?.versionCode)
+        assertEquals("1.2.2", resolved?.versionName)
+
+        // 2. Single-Worker Fork without /v1/app-release.json (404) falls back to manifest.appRelease
+        server.enqueue(MockResponse().setResponseCode(404).setBody("Not Found"))
+        val resolved404 = repo.resolveAppRelease(manifestFallback = fallback)
+        assertEquals(4, resolved404?.versionCode)
+
+        // 3. HTML challenge response is treated as Unavailable and falls back cleanly
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "text/html")
+                .setBody("<!doctype html><html>Challenge</html>"),
+        )
+        val resolvedHtml = repo.resolveAppRelease(manifestFallback = fallback)
+        assertEquals(4, resolvedHtml?.versionCode)
+
+        // 4. Explicit null app_release in valid /v1/app-release.json returns null authoritatively
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "application/json")
+                .setBody("""{"schema_version":1,"generated_at":"2026-12-28T08:00:00Z","site_url":"https://lxh.yeliyang.cn","app_release":null}"""),
+        )
+        val resolvedNull = repo.resolveAppRelease(manifestFallback = fallback)
+        assertEquals(null, resolvedNull)
+    }
 }

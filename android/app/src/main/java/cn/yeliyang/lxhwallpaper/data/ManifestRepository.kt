@@ -26,6 +26,12 @@ sealed class YearArchiveFetchResult {
     data class NetworkError(val reason: String) : YearArchiveFetchResult()
 }
 
+sealed class AppReleaseFetchResult {
+    data class Success(val release: AppRelease?) : AppReleaseFetchResult()
+    data object NotFound : AppReleaseFetchResult()
+    data object Unavailable : AppReleaseFetchResult()
+}
+
 class ManifestRepository(
     private val client: OkHttpClient,
     private val baseUrl: String,
@@ -89,6 +95,59 @@ class ManifestRepository(
             }
         } catch (e: IOException) {
             ManifestFetchResult.NetworkError(e.message ?: "网络连接失败")
+        }
+    }
+
+    suspend fun fetchAppRelease(forceNetwork: Boolean = false): AppReleaseFetchResult = withContext(Dispatchers.IO) {
+        val url = "${baseUrl.trimEnd('/')}/v1/app-release.json"
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .header("Accept", "application/json")
+            .header("User-Agent", userAgent)
+        if (forceNetwork) {
+            reqBuilder.cacheControl(CacheControl.FORCE_NETWORK)
+        }
+        val req = reqBuilder.build()
+
+        try {
+            client.newCall(req).execute().use { resp ->
+                val code = resp.code
+                if (code == 404) {
+                    return@withContext AppReleaseFetchResult.NotFound
+                }
+                if (code !in 200..299) {
+                    return@withContext AppReleaseFetchResult.Unavailable
+                }
+                val contentType = resp.header("Content-Type").orEmpty().lowercase()
+                if (!contentType.contains("application/json")) {
+                    return@withContext AppReleaseFetchResult.Unavailable
+                }
+                val rawBytes = readBoundedBytes(resp.body, maxJsonBytes)
+                    ?: return@withContext AppReleaseFetchResult.Unavailable
+                val body = rawBytes.toString(Charsets.UTF_8)
+                if (body.isBlank() || body.trimStart().startsWith("<")) {
+                    return@withContext AppReleaseFetchResult.Unavailable
+                }
+                return@withContext try {
+                    AppReleaseFetchResult.Success(ManifestParser.parseAppReleaseDocument(body))
+                } catch (_: Exception) {
+                    AppReleaseFetchResult.Unavailable
+                }
+            }
+        } catch (_: IOException) {
+            AppReleaseFetchResult.Unavailable
+        }
+    }
+
+    suspend fun resolveAppRelease(
+        manifestFallback: AppRelease?,
+        forceNetwork: Boolean = false,
+    ): AppRelease? {
+        return when (val res = fetchAppRelease(forceNetwork = forceNetwork)) {
+            is AppReleaseFetchResult.Success -> res.release
+            AppReleaseFetchResult.NotFound,
+            AppReleaseFetchResult.Unavailable,
+            -> manifestFallback
         }
     }
 

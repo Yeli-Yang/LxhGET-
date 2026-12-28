@@ -131,7 +131,7 @@ export function buildAndroidSubpage(
   guide.append(el('h2', 'guide-title', '侧载安装与国产机型提示'));
   const ol = el('ol', 'guide-steps');
   ol.append(
-    el('li', undefined, '若从小红书或微信点开，先点右上角「···」选择「在浏览器打开」，再用系统浏览器下载 APK。'),
+    el('li', undefined, '若从应用内置浏览器点开，先点右上角「···」选择「在浏览器打开」，再用系统浏览器下载 APK。'),
     el('li', undefined, '安装时若提示未知来源应用，选择「允许来自此浏览器的应用」即可（本应用零存储权限、零广告、零统计 SDK）。'),
     el('li', undefined, '首次打开应用时，按界面指引一次选好壁纸范围、通知、电池白名单及厂商自启动（小米/澎湃 OS 建议同时关闭系统「锁屏画报」）。'),
   );

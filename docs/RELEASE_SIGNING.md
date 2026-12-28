@@ -1,6 +1,6 @@
 # Android 正式版构建、签名与指纹公示指南
 
-为了保证公开仓库的安全性与粉丝安装信任，**正式签名证书（`release.keystore`）永远由你本人离线保管**，Hermes Agent 只负责将你已签好名的 APK 随静态站点一起发布。
+为了保证公开仓库的安全性与用户安装信任，**正式签名证书（`release.keystore`）永远由站点维护者离线保管**；已签名 APK 直接随站点壳 Worker（`--mode site`）发布至 `/downloads/app/` 与 `/v1/app-release.json`，并与 GitHub Releases 双渠道校验，全程无需经过内容巡检端。
 
 ---
 
@@ -8,7 +8,7 @@
 
 > [!CAUTION]
 > **`release.keystore` 与其密码必须做好异地加密备份！**  
-> Android 覆盖升级严格校验签名一致性。如果该证书丢失，所有已安装旧版本的粉丝将永远无法直接覆盖升级，只能卸载重装。
+> Android 覆盖升级严格校验签名一致性。如果该证书丢失，所有已安装旧版本的用户将永远无法直接覆盖升级，只能卸载重装。
 
 在仓库外部的私有目录 `<private>/keys/` 中生成：
 ```bash
@@ -45,28 +45,35 @@ keytool -list -v -keystore "<private>/keys/release.keystore" -alias lxh-release
    apksigner sign \
      --ks "<private>/keys/release.keystore" \
      --ks-key-alias lxh-release \
-     --out "<private>/releases/lxh-wallpaper-1.0.0.apk" \
+     --out "<private>/releases/lxh-wallpaper-1.2.1.apk" \
      "<private>/releases/lxh-aligned.apk"
 
-   apksigner verify --print-certs "<private>/releases/lxh-wallpaper-1.0.0.apk"
+   apksigner verify --print-certs "<private>/releases/lxh-wallpaper-1.2.1.apk"
    ```
 3. 核验权限清单与包体大小（确保 `< 5 MB` 且零越权）：
    ```bash
-   aapt2 dump permissions "<private>/releases/lxh-wallpaper-1.0.0.apk"
+   aapt2 dump permissions "<private>/releases/lxh-wallpaper-1.2.1.apk"
    ```
 
-## 4. 交给 Hermes 发布 & GitHub Release 双渠道公示
+## 4. 站点独立发布 & GitHub Release 双渠道公示
 
 1. 在 `<private>/releases/release.json` 写入版本元数据：
    ```json
    {
-     "version_code": 1,
-     "version_name": "1.0.0",
-     "apk_filename": "lxh-wallpaper-1.0.0.apk",
+     "version_code": 4,
+     "version_name": "1.2.1",
+     "apk_filename": "lxh-wallpaper-1.2.1.apk",
      "min_sdk": 26,
-     "notes": "首个公开发布版本：支持 24 节气自动换壁纸、近一年图库与官方原图保存。",
-     "published_at": "2026-12-22T09:00:00Z"
+     "notes": "版本更新说明。",
+     "published_at": "2026-12-28T06:45:00Z"
    }
    ```
-2. 同时在 GitHub Releases 上传同一份已签名 APK 并附上 SHA-256，作为独立于 `lxh.yeliyang.cn` 的第二校验渠道。
-3. Hermes 下次运行 `lxh-tool stage` 与 `lxh-tool verify` 时会自动纳入该 APK 并生成 `/v1/manifest.json` 的 `app_release` 节点。
+2. 执行站点壳打包、校验并部署（不影响内容 Worker）：
+   ```bash
+   cd web && npm ci && npm run build && cd ..
+   lxh-tool stage --mode site --config config/project.config.json --web-dist web/dist --private-dir "<private>" --out "<private>/dist-site"
+   lxh-tool verify --mode site --dist "<private>/dist-site"
+   npx --prefix web wrangler deploy --config web/wrangler.jsonc --assets "<private>/dist-site"
+   ```
+3. 同时在 GitHub Releases 上传同一份已签名 APK 并附上 SHA-256，作为独立于官网的第二校验渠道。
+4. 站点部署完成后，`/v1/app-release.json` 与网页下载区即时更新，Web 与 Android 客户端均会立即识别新版本。

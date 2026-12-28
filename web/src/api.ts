@@ -83,10 +83,18 @@ export interface Manifest {
   issues: IssueItem[];
 }
 
+export type AppReleaseFetchResult =
+  | { ok: true; release: AppRelease | null }
+  | { ok: false };
+
 const yearArchiveMemoryCache = new Map<string, YearArchive>();
 
 export function getManifestCacheKey(projectId?: string): string {
   return getStorageKey('manifest_cache_v1', projectId);
+}
+
+export function getAppReleaseCacheKey(projectId?: string): string {
+  return getStorageKey('app_release_cache_v1', projectId);
 }
 
 export function getFriendlyApkFilename(apkUrl: string): string {
@@ -300,6 +308,28 @@ export function parseYearArchive(raw: unknown): YearArchive {
   };
 }
 
+export function parseAppReleaseDocument(raw: unknown): AppRelease | null {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('App release response is not a JSON object');
+  }
+  const obj = raw as Record<string, unknown>;
+  if (obj.schema_version !== 1) {
+    throw new Error(`Unsupported app-release schema_version: ${String(obj.schema_version)}`);
+  }
+  return parseAppRelease(obj.app_release);
+}
+
+export function mergeAppRelease(
+  manifest: Manifest,
+  releaseResult: AppReleaseFetchResult,
+): Manifest {
+  if (!releaseResult.ok) return manifest;
+  return {
+    ...manifest,
+    app_release: releaseResult.release,
+  };
+}
+
 export function manifestFingerprint(m: Manifest): string {
   const yearsSig = m.archive_years.map((y) => `${y.year}:${y.sha256.slice(0, 8)}`).join(',');
   const relSig = m.app_release ? `${m.app_release.version_code}:${m.app_release.sha256.slice(0, 8)}` : '';
@@ -333,6 +363,33 @@ export function saveCachedManifest(rawObj: unknown, projectId?: string): void {
   }
 }
 
+export function loadCachedAppRelease(projectId?: string): AppReleaseFetchResult {
+  const cacheKey = getAppReleaseCacheKey(projectId);
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return { ok: false };
+    const raw = window.localStorage.getItem(cacheKey);
+    if (!raw) return { ok: false };
+    return { ok: true, release: parseAppReleaseDocument(JSON.parse(raw)) };
+  } catch {
+    try {
+      window.localStorage.removeItem(cacheKey);
+    } catch {
+      // ignore
+    }
+    return { ok: false };
+  }
+}
+
+export function saveCachedAppRelease(rawObj: unknown, projectId?: string): void {
+  const cacheKey = getAppReleaseCacheKey(projectId);
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(cacheKey, JSON.stringify(rawObj));
+  } catch {
+    // ignore storage quota/private mode errors
+  }
+}
+
 export async function fetchManifest(projectId?: string): Promise<Manifest> {
   const resp = await fetch('/v1/manifest.json');
   const contentType = resp.headers.get('content-type') ?? '';
@@ -346,6 +403,23 @@ export async function fetchManifest(projectId?: string): Promise<Manifest> {
   const parsed = parseManifest(data);
   saveCachedManifest(data, projectId);
   return parsed;
+}
+
+export async function fetchOptionalAppRelease(projectId?: string): Promise<AppReleaseFetchResult> {
+  try {
+    const resp = await fetch('/v1/app-release.json', {
+      headers: { Accept: 'application/json' },
+    });
+    if (!resp.ok) return { ok: false };
+    const contentType = resp.headers.get('content-type') ?? '';
+    if (!contentType.toLowerCase().includes('application/json')) return { ok: false };
+    const data: unknown = await resp.json();
+    const release = parseAppReleaseDocument(data);
+    saveCachedAppRelease(data, projectId);
+    return { ok: true, release };
+  } catch {
+    return { ok: false };
+  }
 }
 
 export function getCachedYearArchive(url: string): YearArchive | null {

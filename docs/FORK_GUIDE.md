@@ -46,16 +46,17 @@ lxh-tool verify --dist "../my-ip-private/dist"
 cd android && ./gradlew assembleRelease
 ```
 
-## 4. 修改 `web/wrangler.jsonc` 并部署到 Cloudflare Workers Static Assets
+## 4. 修改 Wrangler 配置并部署到 Cloudflare Workers Static Assets
 
 > [!IMPORTANT]
-> 本仓库的 `web/wrangler.jsonc` 保留了作者个人的自定义域名 `routes`（`lxh.yeliyang.cn`）。**Fork 后必须先修改或删除 `routes` 字段**，否则执行 `wrangler deploy` 时会因无权操作该 Zone 而直接报错！
+> 本仓库的 `web/wrangler.jsonc` 与 `content/wrangler.jsonc` 保留了作者个人的自定义域名与路由配置（`lxh.yeliyang.cn`）。**Fork 后必须先修改或删除 `routes` 字段**，否则执行 `wrangler deploy` 时会因无权操作该 Zone 而直接报错！
 
 1. 打开 `web/wrangler.jsonc`：
    - 将 `"name"` 改为你自己的 Worker 名称；
    - **删除 `"routes"` 数组**（稍后在 Cloudflare Dashboard 绑定自定义域名），或将 `"pattern"` 改为你自己在 Cloudflare 托管的自定义域名。
-2. 执行纯静态部署（不消耗 Worker 脚本配额）：
+2. 执行单 Worker 纯静态部署（默认 `--mode full`，不消耗 Worker 脚本配额）：
    ```bash
    cd web && npx wrangler deploy --assets "../my-ip-private/dist"
    ```
 3. 如果上一步删除了 `routes`，在 Cloudflare Dashboard 为该 Worker 绑定你的自定义域名即可上线。
+4. *(可选进阶)* 如果你希望把「前端/APK 部署」与「定时内容更新」拆成两个互不干扰的 Worker，可参考 `content/wrangler.jsonc`（同样需替换为你的域名与 `zone_name`）和 [docs/PUBLISHING_RUNBOOK.md](./PUBLISHING_RUNBOOK.md) 使用 `--mode site` 与 `--mode content`。

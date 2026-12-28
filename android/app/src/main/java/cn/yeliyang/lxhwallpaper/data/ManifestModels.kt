@@ -141,17 +141,7 @@ object ManifestParser {
         }
 
         val relObj = root.optJSONObject("app_release")
-        val appRelease = relObj?.let {
-            AppRelease(
-                versionCode = it.getInt("version_code"),
-                versionName = it.getString("version_name"),
-                apkUrl = requireRelativePath(it.getString("apk_url"), "/downloads/app/"),
-                sha256 = requireSha256(it.getString("sha256")),
-                sizeBytes = it.getLong("size_bytes"),
-                minSdk = it.optInt("min_sdk", 26),
-                notes = it.optString("notes", ""),
-            )
-        }
+        val appRelease = relObj?.let { parseAppReleaseObject(it) }
 
         val latestId = if (root.isNull("latest_issue_id")) null else root.optString("latest_issue_id", "").ifBlank { null }
         val notice = if (root.isNull("notice")) null else root.optString("notice", "").ifBlank { null }
@@ -167,6 +157,28 @@ object ManifestParser {
             appRelease = appRelease,
             issues = issues,
             archiveYears = archiveYears,
+        )
+    }
+
+    fun parseAppReleaseDocument(rawJson: String): AppRelease? {
+        val root = JSONObject(rawJson)
+        val schemaVersion = root.optInt("schema_version", -1)
+        require(schemaVersion == 1) { "Unsupported app-release schema_version=$schemaVersion" }
+        if (root.isNull("app_release")) return null
+        val relObj = root.optJSONObject("app_release")
+            ?: throw IllegalArgumentException("Invalid app_release object")
+        return parseAppReleaseObject(relObj)
+    }
+
+    private fun parseAppReleaseObject(obj: JSONObject): AppRelease {
+        return AppRelease(
+            versionCode = obj.getInt("version_code"),
+            versionName = obj.getString("version_name"),
+            apkUrl = requireRelativePath(obj.getString("apk_url"), "/downloads/app/"),
+            sha256 = requireSha256(obj.getString("sha256")),
+            sizeBytes = obj.getLong("size_bytes"),
+            minSdk = obj.optInt("min_sdk", 26),
+            notes = obj.optString("notes", ""),
         )
     }
 

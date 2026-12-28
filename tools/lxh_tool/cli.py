@@ -1,4 +1,4 @@
-"""Unified structured-JSON CLI for Hermes Agent and local CI verification."""
+"""Unified structured-JSON CLI for deterministic publishing and local CI verification."""
 
 from __future__ import annotations
 
@@ -47,7 +47,7 @@ def _make_payload(
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="lxh-tool", description="LxhGET- Hermes deterministic CLI")
+    parser = argparse.ArgumentParser(prog="lxh-tool", description="LxhGET- deterministic publishing CLI")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_next = sub.add_parser("next", help="Compute next expected solar term date and poll window")
@@ -79,14 +79,16 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_stage = sub.add_parser("stage", help="Assemble whitelist-only static dist/ for Cloudflare Workers")
     p_stage.add_argument("--config", required=True)
-    p_stage.add_argument("--web-dist", required=True)
+    p_stage.add_argument("--web-dist", default=None, help="Built web/dist directory (required for full/site modes)")
     p_stage.add_argument("--private-dir", required=True)
     p_stage.add_argument("--out", required=True)
+    p_stage.add_argument("--mode", default="full", choices=["full", "site", "content"])
     p_stage.add_argument("--schema-dir", default=None)
     p_stage.add_argument("--today", default=None, help="Override today YYYY-MM-DD (testing)")
 
     p_ver = sub.add_parser("verify", help="Verify staged dist/ before wrangler deploy")
     p_ver.add_argument("--dist", required=True)
+    p_ver.add_argument("--mode", default="full", choices=["full", "site", "content"])
     p_ver.add_argument("--schema-dir", default=None)
 
     p_hyg = sub.add_parser("check-hygiene", help="Scan public repo for leaked secrets or unauthorized images")
@@ -149,19 +151,25 @@ def run_cli(argv: list[str]) -> tuple[int, dict[str, Any]]:
         if cmd == "stage":
             schema_dir = Path(args.schema_dir) if args.schema_dir else _default_schema_dir()
             today_d = date.fromisoformat(args.today) if args.today else None
+            web_dist_p = Path(args.web_dist) if args.web_dist else None
             data, warnings = stage_site(
                 config_path=Path(args.config),
-                web_dist=Path(args.web_dist),
+                web_dist=web_dist_p,
                 private_dir=Path(args.private_dir),
                 out_dist=Path(args.out),
                 schema_dir=schema_dir,
                 today=today_d,
+                mode=args.mode,
             )
             return EXIT_OK, _make_payload(cmd, EXIT_OK, data=data, warnings=warnings)
 
         if cmd == "verify":
             schema_dir = Path(args.schema_dir) if args.schema_dir else _default_schema_dir()
-            data, warnings, errors = verify_dist(dist_dir=Path(args.dist), schema_dir=schema_dir)
+            data, warnings, errors = verify_dist(
+                dist_dir=Path(args.dist),
+                schema_dir=schema_dir,
+                mode=args.mode,
+            )
             code = EXIT_OK if not errors else EXIT_VALIDATION_ERROR
             return code, _make_payload(cmd, code, data=data, warnings=warnings, errors=errors)
 

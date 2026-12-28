@@ -35,6 +35,7 @@ import androidx.recyclerview.widget.GridLayoutManager
 import cn.yeliyang.lxhwallpaper.BuildConfig
 import cn.yeliyang.lxhwallpaper.LxhApp
 import cn.yeliyang.lxhwallpaper.data.AppRelease
+import cn.yeliyang.lxhwallpaper.data.AppReleaseFetchResult
 import cn.yeliyang.lxhwallpaper.data.AppUpdater
 import cn.yeliyang.lxhwallpaper.data.ArchiveYearEntry
 import cn.yeliyang.lxhwallpaper.data.ImageFetchResult
@@ -60,6 +61,8 @@ import cn.yeliyang.lxhwallpaper.domain.WallpaperTarget
 import cn.yeliyang.lxhwallpaper.wallpaper.ForegroundApplyOutcome
 import cn.yeliyang.lxhwallpaper.wallpaper.GallerySaver
 import coil.load
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import java.io.File
 import java.time.Instant
@@ -752,28 +755,57 @@ class MainActivity :
     override fun onCheckUpdateRequested() {
         toast("正在检查最新版本…")
         lifecycleScope.launch {
-            when (val res = app.manifestRepository.fetchManifest(forceNetwork = true)) {
-                is ManifestFetchResult.Success -> {
-                    currentManifest = res.manifest
-                    app.prefs.cacheManifest(res.rawJson)
-                    renderManifest(res.manifest)
-                    when (val check = AppUpdater.checkUpdate(res.manifest.appRelease, BuildConfig.VERSION_CODE, BuildConfig.SITE_URL)) {
-                        is UpdateCheckResult.Available -> {
-                            val rel = check.release
-                            binding.updateBannerText.text =
-                                "发现新版本 v${rel.versionName}：${rel.notes.ifBlank { "优化体验与兼容性" }}"
-                            binding.updateBanner.visibility = View.VISIBLE
-                            showUpdateDialog(rel, check.downloadUrl)
-                        }
-                        is UpdateCheckResult.IncompatibleSdk -> {
-                            toast("发现 v${check.release.versionName}，但需要 Android ${check.release.minSdk}+，当前系统暂不支持")
-                        }
-                        UpdateCheckResult.UpToDate -> {
-                            toast("当前已是最新版本 v${BuildConfig.VERSION_NAME}")
-                        }
-                    }
+            val (manifestRes, releaseRes) = coroutineScope {
+                val manifestJob = async { app.manifestRepository.fetchManifest(forceNetwork = true) }
+                val releaseJob = async { app.manifestRepository.fetchAppRelease(forceNetwork = true) }
+                manifestJob.await() to releaseJob.await()
+            }
+            val effectiveRelease: AppRelease?
+            var checkSucceeded = false
+
+            if (manifestRes is ManifestFetchResult.Success) {
+                effectiveRelease = when (releaseRes) {
+                    is AppReleaseFetchResult.Success -> releaseRes.release
+                    AppReleaseFetchResult.NotFound,
+                    AppReleaseFetchResult.Unavailable,
+                    -> manifestRes.manifest.appRelease
                 }
-                else -> toast("检查更新失败，请稍后重试")
+                val merged = manifestRes.manifest.copy(appRelease = effectiveRelease)
+                currentManifest = merged
+                app.prefs.cacheManifest(manifestRes.rawJson)
+                renderManifest(merged)
+                checkSucceeded = true
+            } else if (releaseRes is AppReleaseFetchResult.Success) {
+                effectiveRelease = releaseRes.release
+                currentManifest?.let { existing ->
+                    val merged = existing.copy(appRelease = effectiveRelease)
+                    currentManifest = merged
+                    renderManifest(merged)
+                }
+                checkSucceeded = true
+            } else {
+                effectiveRelease = null
+            }
+
+            if (!checkSucceeded) {
+                toast("检查更新失败，请稍后重试")
+                return@launch
+            }
+
+            when (val check = AppUpdater.checkUpdate(effectiveRelease, BuildConfig.VERSION_CODE, BuildConfig.SITE_URL)) {
+                is UpdateCheckResult.Available -> {
+                    val rel = check.release
+                    binding.updateBannerText.text =
+                        "发现新版本 v${rel.versionName}：${rel.notes.ifBlank { "优化体验与兼容性" }}"
+                    binding.updateBanner.visibility = View.VISIBLE
+                    showUpdateDialog(rel, check.downloadUrl)
+                }
+                is UpdateCheckResult.IncompatibleSdk -> {
+                    toast("发现 v${check.release.versionName}，但需要 Android ${check.release.minSdk}+，当前系统暂不支持")
+                }
+                UpdateCheckResult.UpToDate -> {
+                    toast("当前已是最新版本 v${BuildConfig.VERSION_NAME}")
+                }
             }
         }
     }
@@ -785,14 +817,25 @@ class MainActivity :
     ) {
         binding.swipeRefresh.isRefreshing = true
         lifecycleScope.launch {
-            val res = app.manifestRepository.fetchManifest(forceNetwork = forceNetwork)
+            val (res, releaseRes) = coroutineScope {
+                val manifestJob = async { app.manifestRepository.fetchManifest(forceNetwork = forceNetwork) }
+                val releaseJob = async { app.manifestRepository.fetchAppRelease(forceNetwork = forceNetwork) }
+                manifestJob.await() to releaseJob.await()
+            }
             binding.swipeRefresh.isRefreshing = false
             when (res) {
                 is ManifestFetchResult.Success -> {
-                    currentManifest = res.manifest
+                    val resolvedRelease = when (releaseRes) {
+                        is AppReleaseFetchResult.Success -> releaseRes.release
+                        AppReleaseFetchResult.NotFound,
+                        AppReleaseFetchResult.Unavailable,
+                        -> res.manifest.appRelease
+                    }
+                    val merged = res.manifest.copy(appRelease = resolvedRelease)
+                    currentManifest = merged
                     app.prefs.cacheManifest(res.rawJson)
                     binding.statusBanner.visibility = View.GONE
-                    renderManifest(res.manifest)
+                    renderManifest(merged)
                     rearmScheduleFromCurrentManifest()
 
                     if (allowForegroundAutoCatchUp) {

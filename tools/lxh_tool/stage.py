@@ -21,6 +21,22 @@ from lxh_tool.schedule import CST, compute_next_expected, solar_term_year_for_is
 DISPLAY_MAX_EDGE = 2560
 THUMB_MAX_EDGE = 640
 VARIANT_CACHE_VERSION = 2
+VALID_STAGE_MODES = ("full", "site", "content")
+
+CONTENT_HEADERS = """/v1/*
+  Cache-Control: public, max-age=300, s-maxage=300, stale-while-revalidate=600
+
+/v1/years/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+
+/assets/issues/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+"""
 
 SAFE_APK_FILENAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]*\.apk$")
 DANGEROUS_OUT_MARKERS = {".git", "issues", "keys", "src"}
@@ -104,7 +120,7 @@ def _validate_out_dist_safe(
     out_dist: Path,
     *,
     private_dir: Path,
-    web_dist: Path,
+    web_dist: Path | None,
     config_path: Path,
 ) -> None:
     resolved_out = out_dist.resolve()
@@ -114,13 +130,14 @@ def _validate_out_dist_safe(
         raise ValueError(f"Refusing to clear protected directory name as out_dist: {resolved_out}")
 
     repo_root = Path(__file__).resolve().parents[2]
-    protected_targets = (
+    protected_targets: list[tuple[str, Path]] = [
         ("repository root", repo_root),
         ("private_dir", private_dir.resolve()),
-        ("web_dist", web_dist.resolve()),
         ("config_path", config_path.resolve()),
         ("current working directory", Path.cwd().resolve()),
-    )
+    ]
+    if web_dist is not None:
+        protected_targets.append(("web_dist", web_dist.resolve()))
     for label, target in protected_targets:
         if _is_same_or_parent(resolved_out, target):
             raise ValueError(
@@ -304,15 +321,80 @@ def _stage_single_issue(
     return staged, cache_hit
 
 
+def _stage_app_release(
+    private_dir: Path,
+    out_dist: Path,
+    warnings: list[str],
+) -> dict[str, Any] | None:
+    release_meta_path = private_dir / "releases" / "release.json"
+    if not release_meta_path.exists():
+        warnings.append("No private/releases/release.json found; app_release set to null")
+        return None
+
+    rel = json.loads(release_meta_path.read_text(encoding="utf-8"))
+    apk_filename = rel.get("apk_filename")
+    if (
+        not isinstance(apk_filename, str)
+        or ".." in apk_filename
+        or "/" in apk_filename
+        or "\\" in apk_filename
+        or not SAFE_APK_FILENAME_RE.match(apk_filename)
+    ):
+        raise ValueError(f"Unsafe apk_filename in release.json: {apk_filename!r}")
+    releases_dir = (private_dir / "releases").resolve()
+    apk_src = (releases_dir / apk_filename).resolve()
+    if apk_src.parent != releases_dir:
+        raise ValueError(f"APK path escapes releases directory: {apk_filename!r}")
+    if not apk_src.exists() or not apk_src.is_file():
+        raise FileNotFoundError(f"APK declared in release.json not found: {apk_src}")
+
+    apk_sha = sha256_file(apk_src)
+    hash_suffix = f".{apk_sha[:8]}.apk"
+    if apk_filename.endswith(hash_suffix):
+        staged_apk_name = apk_filename
+    else:
+        staged_apk_name = f"{apk_filename[:-4]}{hash_suffix}"
+
+    dl_dir = out_dist / "downloads" / "app"
+    dl_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(apk_src, dl_dir / staged_apk_name)
+    app_release: dict[str, Any] = {
+        "version_code": int(rel["version_code"]),
+        "version_name": str(rel["version_name"]),
+        "apk_url": f"/downloads/app/{staged_apk_name}",
+        "sha256": apk_sha,
+        "size_bytes": apk_src.stat().st_size,
+        "min_sdk": int(rel.get("min_sdk", 26)),
+        "notes": str(rel.get("notes", "")),
+    }
+    if rel.get("published_at"):
+        app_release["published_at"] = rel["published_at"]
+    return app_release
+
+
 def stage_site(
     config_path: Path,
-    web_dist: Path,
+    web_dist: Path | None,
     private_dir: Path,
     out_dist: Path,
     schema_dir: Path | None = None,
     today: date | None = None,
+    mode: str = "full",
 ) -> tuple[dict[str, Any], list[str]]:
-    """Build clean static Cloudflare Workers Static Assets dist/ directory."""
+    """Build clean static Cloudflare Workers Static Assets dist/ directory.
+
+    Modes:
+      - ``full``: single-Worker bundle containing web shell, APK downloads, app-release.json,
+        and all solar-term issues/manifests (default; ideal for single-Worker forks).
+      - ``site``: site-shell Worker bundle containing web/dist, APK downloads, and /v1/app-release.json.
+      - ``content``: content Worker bundle containing /assets/issues/*, /v1/manifest.json,
+        /v1/years/*, /v1/ios/latest.json, and content _headers (no web/dist or APK).
+    """
+    if mode not in VALID_STAGE_MODES:
+        raise ValueError(f"Invalid stage mode {mode!r}; expected one of {VALID_STAGE_MODES}")
+    if mode in ("full", "site") and web_dist is None:
+        raise ValueError(f"--web-dist is required when staging in '{mode}' mode")
+
     warnings: list[str] = []
     config = json.loads(config_path.read_text(encoding="utf-8"))
 
@@ -320,13 +402,6 @@ def stage_site(
     if schema_dir is not None:
         cfg_schema = json.loads((schema_dir / "project-config.schema.json").read_text(encoding="utf-8"))
         jsonschema.validate(config, cfg_schema)
-
-    issue_schema_path = effective_schema_dir / "issue-meta.schema.json"
-    issue_schema = (
-        json.loads(issue_schema_path.read_text(encoding="utf-8"))
-        if issue_schema_path.exists()
-        else None
-    )
 
     _validate_out_dist_safe(
         out_dist,
@@ -338,7 +413,49 @@ def stage_site(
         shutil.rmtree(out_dist)
     out_dist.mkdir(parents=True, exist_ok=True)
 
-    _copy_web_dist(web_dist, out_dist)
+    site_url = config["site_url"].rstrip("/")
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    v1_dir = out_dist / "v1"
+    v1_dir.mkdir(parents=True, exist_ok=True)
+
+    if mode == "site":
+        assert web_dist is not None
+        _copy_web_dist(web_dist, out_dist)
+        app_release = _stage_app_release(private_dir, out_dist, warnings)
+        app_release_doc = {
+            "schema_version": 1,
+            "generated_at": now_iso,
+            "site_url": site_url,
+            "app_release": app_release,
+        }
+        (v1_dir / "app-release.json").write_bytes(
+            (json.dumps(app_release_doc, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        )
+        return (
+            {
+                "mode": mode,
+                "out_dist": str(out_dist.resolve()),
+                "has_app_release": app_release is not None,
+                "app_release_version_name": app_release["version_name"] if app_release else None,
+                "staged_issue_count": 0,
+                "total_staged_issue_count": 0,
+                "archived_year_count": 0,
+            },
+            warnings,
+        )
+
+    if mode == "full":
+        assert web_dist is not None
+        _copy_web_dist(web_dist, out_dist)
+    else:
+        (out_dist / "_headers").write_text(CONTENT_HEADERS, encoding="utf-8")
+
+    issue_schema_path = effective_schema_dir / "issue-meta.schema.json"
+    issue_schema = (
+        json.loads(issue_schema_path.read_text(encoding="utf-8"))
+        if issue_schema_path.exists()
+        else None
+    )
 
     # Load all active issues from private_dir/issues/*/issue.json
     issues_root = private_dir / "issues"
@@ -370,9 +487,8 @@ def stage_site(
         "solar_term_year" if cadence == "solar_terms" else "calendar_year",
     )
 
-    # Determine rolling recent feed (for /v1/manifest.json & Android v1.0.0)
+    # Determine rolling recent feed (for /v1/manifest.json)
     recent_pairs: list[tuple[dict[str, Any], Path]] = []
-    recent_ids: set[str] = set()
     seen_recent_terms: set[str] = set()
     pruned_ids: list[str] = []
 
@@ -389,7 +505,6 @@ def stage_site(
                     continue
                 seen_recent_terms.add(tkey)
         recent_pairs.append((meta, issue_dir))
-        recent_ids.add(meta["id"])
 
     to_stage_pairs = active_meta if archive_all_years else recent_pairs
     cache_root = private_dir / ".cache" / "variants"
@@ -408,7 +523,6 @@ def stage_site(
     staged_recent_issues = [staged_by_id[meta["id"]] for meta, _ in recent_pairs]
 
     # Build deterministic content-hashed per-year archive JSON files
-    v1_dir = out_dist / "v1"
     ios_dir = v1_dir / "ios"
     ios_dir.mkdir(parents=True, exist_ok=True)
 
@@ -446,52 +560,19 @@ def stage_site(
                 }
             )
 
-    # Optional Android APK release
     app_release: dict[str, Any] | None = None
-    release_meta_path = private_dir / "releases" / "release.json"
-    if release_meta_path.exists():
-        rel = json.loads(release_meta_path.read_text(encoding="utf-8"))
-        apk_filename = rel.get("apk_filename")
-        if (
-            not isinstance(apk_filename, str)
-            or ".." in apk_filename
-            or "/" in apk_filename
-            or "\\" in apk_filename
-            or not SAFE_APK_FILENAME_RE.match(apk_filename)
-        ):
-            raise ValueError(f"Unsafe apk_filename in release.json: {apk_filename!r}")
-        releases_dir = (private_dir / "releases").resolve()
-        apk_src = (releases_dir / apk_filename).resolve()
-        if apk_src.parent != releases_dir:
-            raise ValueError(f"APK path escapes releases directory: {apk_filename!r}")
-        if not apk_src.exists() or not apk_src.is_file():
-            raise FileNotFoundError(f"APK declared in release.json not found: {apk_src}")
-
-        apk_sha = sha256_file(apk_src)
-        hash_suffix = f".{apk_sha[:8]}.apk"
-        if apk_filename.endswith(hash_suffix):
-            staged_apk_name = apk_filename
-        else:
-            staged_apk_name = f"{apk_filename[:-4]}{hash_suffix}"
-
-        dl_dir = out_dist / "downloads" / "app"
-        dl_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(apk_src, dl_dir / staged_apk_name)
-        app_release = {
-            "version_code": int(rel["version_code"]),
-            "version_name": str(rel["version_name"]),
-            "apk_url": f"/downloads/app/{staged_apk_name}",
-            "sha256": apk_sha,
-            "size_bytes": apk_src.stat().st_size,
-            "min_sdk": int(rel.get("min_sdk", 26)),
-            "notes": str(rel.get("notes", "")),
+    if mode == "full":
+        app_release = _stage_app_release(private_dir, out_dist, warnings)
+        app_release_doc = {
+            "schema_version": 1,
+            "generated_at": now_iso,
+            "site_url": site_url,
+            "app_release": app_release,
         }
-        if rel.get("published_at"):
-            app_release["published_at"] = rel["published_at"]
-    else:
-        warnings.append("No private/releases/release.json found; app_release set to null")
+        (v1_dir / "app-release.json").write_bytes(
+            (json.dumps(app_release_doc, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        )
 
-    site_url = config["site_url"].rstrip("/")
     latest = staged_recent_issues[0] if staged_recent_issues else None
     latest_date = date.fromisoformat(latest["date"]) if latest else None
     next_exp = compute_next_expected(
@@ -500,7 +581,6 @@ def stage_site(
         latest_issue_date=latest_date,
     )
 
-    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     manifest = {
         "schema_version": 1,
         "generated_at": now_iso,
@@ -534,6 +614,7 @@ def stage_site(
 
     return (
         {
+            "mode": mode,
             "out_dist": str(out_dist.resolve()),
             "staged_issue_count": len(staged_recent_issues),
             "total_staged_issue_count": len(staged_by_id),

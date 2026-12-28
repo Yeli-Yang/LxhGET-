@@ -16,7 +16,6 @@ IGNORED_DIRS = {
     ".pytest_cache",
     "__pycache__",
     ".wrangler",
-    ".superpowers",
 }
 
 FORBIDDEN_EXTS = {".jks", ".keystore", ".p12", ".pfx", ".pem", ".key", ".apk"}

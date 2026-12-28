@@ -1,5 +1,12 @@
 import './styles.css';
-import { fetchManifest, loadCachedManifest, manifestFingerprint } from './api';
+import {
+  fetchManifest,
+  fetchOptionalAppRelease,
+  loadCachedAppRelease,
+  loadCachedManifest,
+  manifestFingerprint,
+  mergeAppRelease,
+} from './api';
 import { getProjectConfig } from './config';
 import { AppShell } from './render';
 
@@ -7,13 +14,20 @@ const root = document.getElementById('app');
 const config = getProjectConfig();
 
 if (root) {
-  const cached = loadCachedManifest(config.project_id);
+  const cachedManifest = loadCachedManifest(config.project_id);
+  const cached = cachedManifest
+    ? mergeAppRelease(cachedManifest, loadCachedAppRelease(config.project_id))
+    : null;
   let lastFingerprint = cached ? manifestFingerprint(cached) : null;
   let shell: AppShell;
 
   const load = async () => {
     try {
-      const fresh = await fetchManifest(config.project_id);
+      const [manifest, releaseRes] = await Promise.all([
+        fetchManifest(config.project_id),
+        fetchOptionalAppRelease(config.project_id),
+      ]);
+      const fresh = mergeAppRelease(manifest, releaseRes);
       const nextFp = manifestFingerprint(fresh);
       if (nextFp !== lastFingerprint) {
         lastFingerprint = nextFp;

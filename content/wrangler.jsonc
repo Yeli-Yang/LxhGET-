@@ -1,0 +1,16 @@
+{
+  "$schema": "../web/node_modules/wrangler/config-schema.json",
+  "name": "lxh-wallpaper-content",
+  "compatibility_date": "2026-01-01",
+  "assets": {
+    "directory": "./dist",
+    "html_handling": "none",
+    "not_found_handling": "none"
+  },
+  "routes": [
+    { "pattern": "lxh.yeliyang.cn/assets/issues/*", "zone_name": "yeliyang.cn" },
+    { "pattern": "lxh.yeliyang.cn/v1/manifest.json", "zone_name": "yeliyang.cn" },
+    { "pattern": "lxh.yeliyang.cn/v1/years/*", "zone_name": "yeliyang.cn" },
+    { "pattern": "lxh.yeliyang.cn/v1/ios/*", "zone_name": "yeliyang.cn" }
+  ]
+}
