@@ -12,11 +12,11 @@ import { ProjectConfig } from './config';
 import { installLiquidGlassPointerTracking } from './liquidGlass';
 import { buildAndroidSubpage, buildIosSubpage } from './pages';
 import {
+  buildRecentSolarSlots,
   buildYearSolarSlots,
   filterIssuesForYear,
   formatLunarDateCst,
   GallerySlot,
-  getActiveYear,
   getTodayCstIso,
   YearGrouping,
 } from './solarTerms';
@@ -176,7 +176,7 @@ export class AppShell {
   private palette: PaletteSeed = DEFAULT_PALETTE;
   private activeSlotIndex: number | null = null;
   private activeTermKey: string | null = null;
-  private selectedYear: number | null = null; // null = default active year
+  private selectedYear: number | null = null; // null = "近一年" rolling view
   private loadedYearArchive: YearArchive | null = null;
   private loadingYear: number | null = null;
   private yearSwitchError: string | null = null;
@@ -225,14 +225,8 @@ export class AppShell {
     // Sync initial hash route & render immediately (0ms cached paint or cold skeleton)
     this.syncFromRoute(false);
     this.render();
-    if (this.manifest) {
-      const targetYear = this.getEffectiveYear();
-      if (
-        (this.selectedYear !== null && !this.hasCompleteLocalYearIssues(this.selectedYear)) ||
-        (this.selectedYear === null && !this.hasCompleteLocalYearIssues(targetYear))
-      ) {
-        void this.ensureYearLoaded(targetYear);
-      }
+    if (this.manifest && this.selectedYear !== null && !this.hasCompleteLocalYearIssues(this.selectedYear)) {
+      void this.ensureYearLoaded(this.selectedYear);
     }
   }
 
@@ -245,18 +239,6 @@ export class AppShell {
       this.config.year_grouping ??
       (this.isSolarTermsMode() ? 'solar_term_year' : 'calendar_year')
     );
-  }
-
-  private getDefaultHomeYear(todayIso: string = getTodayCstIso()): number {
-    const years = this.manifest?.archive_years ?? [];
-    if (years.length > 0) {
-      return years[0].year;
-    }
-    return getActiveYear(todayIso, this.getYearGrouping());
-  }
-
-  private getEffectiveYear(todayIso: string = getTodayCstIso()): number {
-    return this.selectedYear ?? this.getDefaultHomeYear(todayIso);
   }
 
   private hasCompleteLocalYearIssues(year: number): boolean {
@@ -323,20 +305,6 @@ export class AppShell {
         } else {
           this.render();
           void this.ensureYearLoaded(this.selectedYear);
-          return;
-        }
-      }
-    } else if (this.manifest) {
-      this.activeSlotIndex = null;
-      const defaultYear = this.getDefaultHomeYear();
-      if (!this.hasCompleteLocalYearIssues(defaultYear)) {
-        const entry = this.findArchiveYearEntry(defaultYear);
-        const cached = entry ? getCachedYearArchive(entry.url) : null;
-        if (cached) {
-          this.loadedYearArchive = cached;
-        } else if (entry) {
-          this.render();
-          void this.ensureYearLoaded(defaultYear);
           return;
         }
       }
@@ -417,12 +385,7 @@ export class AppShell {
     this.activeTermKey = null;
 
     const route = parseCurrentRoute();
-    const defaultYear = this.getDefaultHomeYear();
-    if (
-      route.kind === 'home' &&
-      (this.selectedYear === null || this.selectedYear === defaultYear) &&
-      this.carousel
-    ) {
+    if (route.kind === 'home' && this.selectedYear === null && this.carousel) {
       const { initialIndex } = this.buildGallerySlots();
       this.carousel.jumpTo(initialIndex, true);
       this.syncYearDropdownUi();
@@ -438,16 +401,16 @@ export class AppShell {
     }
   }
 
-  private selectYearView(year: number): void {
+  private selectYearView(year: number | null): void {
     this.setYearMenuOpen(false);
-    const defaultYear = this.getDefaultHomeYear();
-    if (year === defaultYear && this.hasCompleteLocalYearIssues(defaultYear)) {
+    if (year === null) {
       this.switchRequestId++;
       this.loadingYear = null;
       this.yearSwitchError = null;
       this.selectedYear = null;
       this.loadedYearArchive = null;
       this.activeSlotIndex = null;
+      this.activeTermKey = null;
       if (window.location.hash !== '#/' && window.location.hash !== '') {
         navigateToHash('#/');
       } else {
@@ -504,9 +467,7 @@ export class AppShell {
     try {
       const archive = await fetchYearArchive(entry);
       if (reqId !== this.switchRequestId) return; // stale rapid click discarded
-      if (this.selectedYear !== null || year !== this.getDefaultHomeYear()) {
-        this.selectedYear = year;
-      }
+      this.selectedYear = year;
       this.loadedYearArchive = archive;
       this.loadingYear = null;
       this.activeSlotIndex = null;
@@ -539,9 +500,9 @@ export class AppShell {
 
   private formatSelectedYearLabel(): string {
     if (this.loadingYear !== null) return `${this.loadingYear} 年…`;
-    const year = this.getEffectiveYear();
-    const matched = this.findArchiveYearEntry(year);
-    return matched ? `${matched.label} 年` : `${year} 年`;
+    if (this.selectedYear === null) return '近一年';
+    const matched = this.findArchiveYearEntry(this.selectedYear);
+    return matched ? `${matched.label} 年` : `${this.selectedYear} 年`;
   }
 
   private syncYearDropdownUi(): void {
@@ -557,12 +518,12 @@ export class AppShell {
       btn.setAttribute('aria-expanded', String(this.yearMenuOpen));
     }
 
-    const effectiveYear = this.getEffectiveYear();
     const opts = wrap.querySelectorAll<HTMLButtonElement>('.year-option');
     opts.forEach((opt) => {
-      const yr = Number(opt.dataset.year);
-      const isSelected = yr === effectiveYear && this.loadingYear === null;
-      const isBusy = yr === this.loadingYear;
+      const raw = opt.dataset.year;
+      const yr = raw === 'recent' ? null : Number(raw);
+      const isSelected = yr === this.selectedYear && this.loadingYear === null;
+      const isBusy = yr !== null && yr === this.loadingYear;
       opt.classList.toggle('is-active', isSelected || isBusy);
       opt.setAttribute('aria-selected', String(isSelected));
     });
@@ -579,7 +540,6 @@ export class AppShell {
     if (years.length < 2) return null;
 
     const isSolar = this.isSolarTermsMode();
-    const effectiveYear = this.getEffectiveYear();
     const wrap = el('div', 'year-dropdown');
     wrap.classList.toggle('is-open', this.yearMenuOpen);
 
@@ -602,12 +562,12 @@ export class AppShell {
     menu.setAttribute('aria-label', isSolar ? '按节气年切换画廊' : '按年份切换画廊');
     menu.hidden = !this.yearMenuOpen;
 
-    const addOption = (primaryText: string, subText: string, year: number) => {
+    const addOption = (primaryText: string, subText: string, year: number | null) => {
       const opt = el('button', 'year-option');
       opt.type = 'button';
       opt.setAttribute('role', 'option');
-      opt.dataset.year = String(year);
-      const isActive = year === effectiveYear && this.loadingYear === null;
+      opt.dataset.year = year === null ? 'recent' : String(year);
+      const isActive = year === this.selectedYear && this.loadingYear === null;
       opt.classList.toggle('is-active', isActive);
       opt.setAttribute('aria-selected', String(isActive));
 
@@ -619,6 +579,7 @@ export class AppShell {
       menu.append(opt);
     };
 
+    addOption('近一年', '滚动一年', null);
     for (const entry of years) {
       addOption(`${entry.label} 年`, `${entry.count} 期`, entry.year);
     }
@@ -741,21 +702,50 @@ export class AppShell {
 
   private buildGallerySlots(): { slots: GallerySlot[]; initialIndex: number } {
     const todayIso = getTodayCstIso();
-    const effectiveYear = this.getEffectiveYear(todayIso);
+    const isSpecificYear = this.selectedYear !== null;
+
+    if (!isSpecificYear) {
+      const recentIssues = this.manifest?.issues ?? [];
+      if (this.isSolarTermsMode()) {
+        return buildRecentSolarSlots(
+          recentIssues,
+          todayIso,
+          this.manifest?.latest_issue_id ?? null,
+          this.activeTermKey,
+          this.getYearGrouping(),
+        );
+      }
+      const generic: GallerySlot[] = recentIssues.map((issue) => ({
+        key: issue.id,
+        title: issue.title,
+        date: issue.date,
+        status: 'published',
+        daysUntil: 0,
+        issue,
+        termIndex: null,
+      }));
+      const idx = Math.max(
+        0,
+        generic.findIndex((s) => s.issue?.id === this.manifest?.latest_issue_id),
+      );
+      return { slots: generic, initialIndex: idx };
+    }
+
+    const targetYear = this.selectedYear!;
     const hasLoadedArchive =
       this.loadedYearArchive !== null &&
-      this.loadedYearArchive.year === effectiveYear;
+      this.loadedYearArchive.year === targetYear;
     const grouping = hasLoadedArchive
       ? this.loadedYearArchive!.grouping
       : this.getYearGrouping();
 
     const yearIssues = hasLoadedArchive
       ? this.loadedYearArchive!.issues
-      : filterIssuesForYear(this.manifest?.issues ?? [], effectiveYear, grouping);
+      : filterIssuesForYear(this.manifest?.issues ?? [], targetYear, grouping);
 
     if (this.isSolarTermsMode()) {
       return buildYearSolarSlots(
-        effectiveYear,
+        targetYear,
         yearIssues,
         todayIso,
         this.activeTermKey,
@@ -764,12 +754,7 @@ export class AppShell {
       );
     }
 
-    const activeIssues =
-      yearIssues.length > 0 || (this.manifest?.archive_years.length ?? 0) > 0
-        ? yearIssues
-        : (this.manifest?.issues ?? []);
-
-    const generic: GallerySlot[] = activeIssues.map((issue) => ({
+    const generic: GallerySlot[] = yearIssues.map((issue) => ({
       key: issue.id,
       title: issue.title,
       date: issue.date,

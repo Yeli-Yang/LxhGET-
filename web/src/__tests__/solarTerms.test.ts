@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildRecentSolarSlots,
   buildYearSolarSlots,
   filterIssuesForYear,
   formatLunarDateCst,
@@ -141,5 +142,20 @@ describe('annual 24 solar term slots, year grouping, and countdown', () => {
     // If preferredTermKey is absent in that historical year, falls back to latest published issue in that year (xiaohan, index 2)
     const histFallback = buildYearSolarSlots(2016, hist2016, '2026-12-25', 'qingming');
     expect(histFallback.initialIndex).toBe(2);
+  });
+
+  it('builds rolling 近一年 24-slot gallery seamlessly across solar-term year boundaries', () => {
+    const rollingIssues = [
+      makeIssue('2026-12-22-dongzhi', '2026-12-22', '冬至', 'dongzhi'),
+      makeIssue('2026-02-04-lichun', '2026-02-04', '立春', 'lichun'),
+      makeIssue('2026-01-20-dahan', '2026-01-20', '大寒', 'dahan'),
+      makeIssue('2026-01-05-xiaohan', '2026-01-05', '小寒', 'xiaohan'),
+    ];
+    const recent = buildRecentSolarSlots(rollingIssues, '2026-12-28', '2026-12-22-dongzhi');
+    expect(recent.slots).toHaveLength(24);
+    expect(recent.initialIndex).toBe(21); // centered on 冬至
+    expect(recent.slots[0]).toMatchObject({ key: 'lichun', status: 'published', date: '2026-02-04' });
+    expect(recent.slots[22]).toMatchObject({ key: 'xiaohan', status: 'published', date: '2026-01-05' });
+    expect(recent.slots[23]).toMatchObject({ key: 'dahan', status: 'published', date: '2026-01-20' });
   });
 });

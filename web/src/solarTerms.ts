@@ -306,6 +306,65 @@ function resolveInitialFocusIndex(
 }
 
 /**
+ * Builds the rolling "近一年" 24-slot circular gallery ordered by the active year
+ * (Lichun -> next Dahan for solar_term_year, or Xiaohan -> Dongzhi for calendar_year),
+ * filling all 24 slots from the rolling 12-month feed without cross-year gaps.
+ */
+export function buildRecentSolarSlots(
+  issues: IssueItem[],
+  todayIso: string,
+  latestIssueId: string | null,
+  preferredTermKey?: string | null,
+  grouping: YearGrouping = 'solar_term_year',
+): { slots: GallerySlot[]; initialIndex: number } {
+  const activeYear = getActiveYear(todayIso, grouping);
+  const terms =
+    grouping === 'calendar_year'
+      ? getYearSolarTerms(activeYear)
+      : getSolarTermYearTerms(activeYear);
+  const { byKey, byTitle } = indexIssuesByTerm(issues);
+
+  const slots: GallerySlot[] = terms.map((term) => {
+    const matched = byKey.get(term.key) ?? byTitle.get(term.nameZh) ?? null;
+    if (matched) {
+      return {
+        key: term.key,
+        title: matched.title || term.nameZh,
+        date: matched.date,
+        status: 'published',
+        daysUntil: 0,
+        issue: matched,
+        termIndex: term.index,
+      };
+    }
+    const days = diffDays(todayIso, term.date);
+    if (days > 0) {
+      return {
+        key: term.key,
+        title: term.nameZh,
+        date: term.date,
+        status: 'upcoming',
+        daysUntil: days,
+        issue: null,
+        termIndex: term.index,
+      };
+    }
+    return {
+      key: term.key,
+      title: term.nameZh,
+      date: term.date,
+      status: 'missing',
+      daysUntil: 0,
+      issue: null,
+      termIndex: term.index,
+    };
+  });
+
+  const initialIndex = resolveInitialFocusIndex(slots, preferredTermKey, latestIssueId);
+  return { slots, initialIndex };
+}
+
+/**
  * Builds gallery slots for a specific year (solar-term series year or Gregorian calendar year):
  * - Current/future year: full 24 slots with upcoming countdowns; filters issues to the target year
  *   so prior-year rolling issues never swallow upcoming countdowns right after Lichun / New Year.
