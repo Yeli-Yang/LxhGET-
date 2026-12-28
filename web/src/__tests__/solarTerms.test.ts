@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildAnnualSolarSlots,
-  buildRecentSolarSlots,
   buildYearSolarSlots,
+  filterIssuesForYear,
   formatLunarDateCst,
+  getActiveYear,
   getCurrentSolarTermYear,
+  getIssueYear,
   getSolarTermYearTerms,
   getYearSolarTerms,
 } from '../solarTerms';
@@ -27,7 +28,7 @@ function makeIssue(id: string, date: string, title: string, termKey: string): Is
   };
 }
 
-describe('2026 annual 24 solar term slots and countdown', () => {
+describe('annual 24 solar term slots, year grouping, and countdown', () => {
   it('computes all 24 solar terms of 2026 in chronological order', () => {
     const terms = getYearSolarTerms(2026);
     expect(terms).toHaveLength(24);
@@ -38,14 +39,30 @@ describe('2026 annual 24 solar term slots and countdown', () => {
     expect(terms[23]).toMatchObject({ key: 'dongzhi', nameZh: '冬至', date: '2026-12-22' });
   });
 
-  it('fills published issues, reserves future terms with day countdown, and centers latest published', () => {
+  it('supports calendar_year grouping (Xiaohan -> Dongzhi) with countdowns and strict year filtering', () => {
     const issues = [
       makeIssue('2026-04-05-qingming', '2026-04-05', '清明', 'qingming'),
       makeIssue('2026-03-20-chunfen', '2026-03-20', '春分', 'chunfen'),
+      makeIssue('2025-04-20-guyu', '2025-04-20', '谷雨', 'guyu'),
     ];
-    // Anchor on 2026-04-10: 清明 (index 6) is published & latest; 谷雨 (2026-04-20, index 7) is 10 days away!
-    const { slots, initialIndex } = buildAnnualSolarSlots(2026, issues, '2026-04-10', '2026-04-05-qingming');
+    expect(getActiveYear('2026-01-15', 'calendar_year')).toBe(2026);
+    expect(getActiveYear('2026-01-15', 'solar_term_year')).toBe(2025);
+    expect(getIssueYear(makeIssue('2027-01-05-xiaohan', '2027-01-05', '小寒', 'xiaohan'), 'calendar_year')).toBe(2027);
+    expect(getIssueYear(makeIssue('2027-01-05-xiaohan', '2027-01-05', '小寒', 'xiaohan'), 'solar_term_year')).toBe(2026);
+
+    // Anchor on 2026-04-10 in calendar_year mode: 清明 (index 6) is latest; 谷雨 (index 7) is 10 days away
+    // and MUST NOT be swallowed by 2025-04-20-guyu!
+    const { slots, initialIndex } = buildYearSolarSlots(
+      2026,
+      issues,
+      '2026-04-10',
+      null,
+      '2026-04-05-qingming',
+      'calendar_year',
+    );
     expect(slots).toHaveLength(24);
+    expect(slots[0].key).toBe('xiaohan');
+    expect(slots[23].key).toBe('dongzhi');
     expect(initialIndex).toBe(6);
 
     expect(slots[6].status).toBe('published');
@@ -56,9 +73,27 @@ describe('2026 annual 24 solar term slots and countdown', () => {
     expect(slots[7].issue).toBeNull();
     expect(slots[7].daysUntil).toBe(10);
 
-    // Past unpublished term (e.g. 小寒 2026-01-05) marked as missing, non-clickable
+    // Past unpublished term (小寒 2026-01-05) marked as missing, non-clickable
     expect(slots[0].status).toBe('missing');
     expect(slots[0].issue).toBeNull();
+  });
+
+  it('prevents prior-year rolling issues from swallowing upcoming countdowns right after Lichun', () => {
+    const rollingIssues = [
+      makeIssue('2027-02-04-lichun', '2027-02-04', '立春', 'lichun'),
+      makeIssue('2027-01-20-dahan', '2027-01-20', '大寒', 'dahan'),
+      makeIssue('2026-02-18-yushui', '2026-02-18', '雨水', 'yushui'),
+    ];
+    expect(filterIssuesForYear(rollingIssues, 2027, 'solar_term_year').map((i) => i.id)).toEqual([
+      '2027-02-04-lichun',
+    ]);
+
+    const res = buildYearSolarSlots(2027, rollingIssues, '2027-02-05', null, '2027-02-04-lichun');
+    expect(res.slots).toHaveLength(24);
+    expect(res.initialIndex).toBe(0);
+    expect(res.slots[0]).toMatchObject({ key: 'lichun', status: 'published' });
+    expect(res.slots[1]).toMatchObject({ key: 'yushui', status: 'upcoming', issue: null, daysUntil: 14 });
+    expect(res.slots[23]).toMatchObject({ key: 'dahan', status: 'upcoming', issue: null });
   });
 
   it('formats Beijing time dates into traditional Chinese lunar calendar text', () => {
@@ -70,7 +105,7 @@ describe('2026 annual 24 solar term slots and countdown', () => {
     expect(formatLunarDateCst(new Date('2026-03-08T12:00:00+08:00'))).toBe('丙午年正月二十');
   });
 
-  it('computes official solar-term year (Lichun -> next Dahan), builds recent and historical slots, and preserves term_key across year switches', () => {
+  it('computes official solar-term year (Lichun -> next Dahan), builds active and historical slots, and preserves term_key across year switches', () => {
     expect(getCurrentSolarTermYear('2026-12-25')).toBe(2026);
     expect(getCurrentSolarTermYear('2027-01-20')).toBe(2026);
     expect(getCurrentSolarTermYear('2027-02-04')).toBe(2027);
@@ -82,15 +117,15 @@ describe('2026 annual 24 solar term slots and countdown', () => {
     expect(series2026[22]).toMatchObject({ index: 23, key: 'xiaohan', nameZh: '小寒', date: '2027-01-05' });
     expect(series2026[23]).toMatchObject({ index: 24, key: 'dahan', nameZh: '大寒', date: '2027-01-20' });
 
-    // Recent rolling mode ("近一年") on 2026-12-25: 24 slots starting Lichun, Dongzhi at index 21, Xiaohan 11 days away
-    const recentIssues = [
+    // Active 2026 year on 2026-12-25: 24 slots starting Lichun, Dongzhi at index 21, Xiaohan 11 days away
+    const active2026Issues = [
       makeIssue('2026-12-22-dongzhi', '2026-12-22', '冬至', 'dongzhi'),
       makeIssue('2026-02-04-lichun', '2026-02-04', '立春', 'lichun'),
     ];
-    const recent = buildRecentSolarSlots(recentIssues, '2026-12-25', '2026-12-22-dongzhi');
-    expect(recent.slots).toHaveLength(24);
-    expect(recent.initialIndex).toBe(21);
-    expect(recent.slots[22]).toMatchObject({ key: 'xiaohan', status: 'upcoming', daysUntil: 11 });
+    const active = buildYearSolarSlots(2026, active2026Issues, '2026-12-25', null, '2026-12-22-dongzhi');
+    expect(active.slots).toHaveLength(24);
+    expect(active.initialIndex).toBe(21);
+    expect(active.slots[22]).toMatchObject({ key: 'xiaohan', status: 'upcoming', daysUntil: 11 });
 
     // Historical incomplete year (2016 with only 3 issues): ZERO empty placeholders, ordered Lichun -> Dahan, preserves preferredTermKey
     const hist2016 = [

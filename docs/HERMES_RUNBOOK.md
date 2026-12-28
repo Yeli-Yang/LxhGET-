@@ -114,7 +114,7 @@ lxh-tool stage \
   --private-dir "<private>" \
   --out "<private>/dist"
 ```
-`stage` 会按白名单拷贝无损 `orig`、生成长边 `≤ 2560` 的高清 `display` 与 `≤ 640` 的 `thumb` WebP（内置 `<private>/.cache/variants/` 本地按原图 SHA-256 缓存，历年 360+ 期重打包秒级完成）、预计算每张图的主题色 `palette`、按 `retention_months`（默认 12 个月）生成轻量的 `/v1/manifest.json` 近期列表与 `/v1/ios/latest.json`；当 `archive_all_years` 开启时，还会按官方**节气年（立春→次年大寒）**把全部历史有效期数导出为不可变内容哈希的 `/v1/years/<year>.<sha8>.json` 并写入 `archive_years` 索引，同时自动合入 `<private>/releases/` 下的签名 APK（如有）。
+`stage` 会按白名单拷贝无损 `orig`、自动按 EXIF 旋转方向并透传广色域 ICC Profile 生成长边 `≤ 2560` 的高清 `display` 与 `≤ 640` 的 `thumb` WebP（内置 `<private>/.cache/variants/` 本地按原图 SHA-256 缓存，历年 360+ 期重打包秒级完成）、预计算每张图的主题色 `palette`、按 `retention_months`（默认 12 个月）生成轻量的 `/v1/manifest.json` 近期列表与 `/v1/ios/latest.json`；当 `archive_all_years` 开启时，还会按官方**节气年（立春→次年大寒）**把全部历史有效期数导出为不可变内容哈希的 `/v1/years/<year>.<sha8>.json` 并写入 `archive_years` 索引，同时自动校验并合入 `<private>/releases/` 下的签名 APK 为内容哈希路径 `/downloads/app/<stem>.<sha8>.apk`（如有）。
 
 > **补录往年（2016–2025）节气图**：无需特殊命令，直接对每张往期原图执行常规的 `lxh-tool preview` + `lxh-tool register`（日期与 `--term-key` 填真实节气日），最后跑一次 `stage` → `verify` → `wrangler deploy` 即可自动按节气年归档并在网页/App 亮出年份切换条。
 
@@ -122,7 +122,7 @@ lxh-tool stage \
 ```bash
 lxh-tool verify --dist "<private>/dist"
 ```
-必须确认返回 `exit_code == 0` 且 `errors == []`。该门禁会拦截：Schema 错误、SHA-256 失配、损坏图片、超过 Cloudflare 25 MiB 上限的单文件，以及任何泄漏的 `qa_*`、`.keystore`、`.env` 文件。
+必须确认返回 `exit_code == 0` 且 `errors == []`。该门禁会拦截：Schema 错误、`v1/ios/latest.json` 与 `manifest.json` 字段不一致、SHA-256 失配、损坏图片、未被清单引用的 `dist/` 孤儿文件、超过 Cloudflare 25 MiB 上限的单文件，以及任何泄漏的 `qa_*`、`.keystore`、`.env`、`.dev.vars` 文件。
 
 ### Step 6：原子发布到 Cloudflare Workers Static Assets
 仅在 Step 5 返回 `0` 后执行部署（需要环境变量 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`，切勿写入 Git）：

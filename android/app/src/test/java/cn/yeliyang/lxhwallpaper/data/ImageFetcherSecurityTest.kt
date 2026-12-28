@@ -1,18 +1,23 @@
 package cn.yeliyang.lxhwallpaper.data
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
+import okhttp3.Cache
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 
 class ImageFetcherSecurityTest {
 
@@ -126,5 +131,88 @@ class ImageFetcherSecurityTest {
             res is ImageFetchResult.NetworkError || res is ImageFetchResult.ShaMismatch,
         )
         assertEquals(0, fetcher.cacheDir.listFiles()?.count { it.name.endsWith(".tmp") } ?: 0)
+    }
+
+    @Test
+    fun rejectsCrossOriginAndCleartextExternalUrls() = runTest {
+        val prodFetcher = ImageFetcher(
+            client = OkHttpClient.Builder().build(),
+            baseUrl = "https://lxh.yeliyang.cn",
+            cacheDir = tempFolder.newFolder("prod_cache"),
+        )
+        assertNull(prodFetcher.resolveSafeAssetUrl("https://evil.example/assets/issues/x.jpg"))
+        assertNull(prodFetcher.resolveSafeAssetUrl("http://lxh.yeliyang.cn/assets/issues/x.jpg"))
+        assertNull(prodFetcher.resolveSafeAssetUrl("//evil.example/assets/issues/x.jpg"))
+        assertNull(prodFetcher.resolveSafeAssetUrl("/assets/issues/../secret.jpg"))
+        assertEquals(
+            "https://lxh.yeliyang.cn/assets/issues/2026-12-22-dongzhi/orig.jpg",
+            prodFetcher.resolveSafeAssetUrl("/assets/issues/2026-12-22-dongzhi/orig.jpg"),
+        )
+        assertEquals(
+            "https://lxh.yeliyang.cn/assets/issues/2026-12-22-dongzhi/orig.jpg",
+            prodFetcher.resolveSafeAssetUrl("https://lxh.yeliyang.cn/assets/issues/2026-12-22-dongzhi/orig.jpg"),
+        )
+
+        val blocked = prodFetcher.downloadVerified("https://evil.example/pic.jpg", "a".repeat(64))
+        assertTrue("Expected NetworkError for cross-origin URL, got $blocked", blocked is ImageFetchResult.NetworkError)
+    }
+
+    @Test
+    fun deduplicatesConcurrentSameShaDownloads() = runTest {
+        val payload = ByteArray(256) { (it % 251).toByte() }
+        val expectedSha = sha256Hex(payload)
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "image/jpeg")
+                .setBodyDelay(150, TimeUnit.MILLISECONDS)
+                .setBody(Buffer().write(payload)),
+        )
+
+        val results = listOf(
+            async { fetcher.downloadVerified("/assets/issues/a/orig.jpg", expectedSha) },
+            async { fetcher.downloadVerified("/assets/issues/a/orig.jpg", expectedSha) },
+        ).awaitAll()
+
+        assertTrue(results.all { it is ImageFetchResult.Success })
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun bypassesOkHttpDiskCacheToPreventImmutablePoisoningOnRetry() = runTest {
+        val httpCacheDir = tempFolder.newFolder("okhttp_poison_cache")
+        val cachedClient = OkHttpClient.Builder()
+            .cache(Cache(httpCacheDir, 1024L * 1024L))
+            .build()
+        val isolatedFetcher = ImageFetcher(
+            client = cachedClient,
+            baseUrl = server.url("/").toString().trimEnd('/'),
+            cacheDir = tempFolder.newFolder("img_poison_cache"),
+            maxBytes = 4096L,
+        )
+
+        val validBytes = ByteArray(128) { 42 }
+        val expectedSha = sha256Hex(validBytes)
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "image/jpeg")
+                .addHeader("Cache-Control", "public, max-age=31536000, immutable")
+                .setBody(Buffer().write("CORRUPTED".toByteArray())),
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "image/jpeg")
+                .addHeader("Cache-Control", "public, max-age=31536000, immutable")
+                .setBody(Buffer().write(validBytes)),
+        )
+
+        val first = isolatedFetcher.downloadVerified("/assets/issues/a/display.jpg", expectedSha)
+        assertTrue("Expected ShaMismatch on corrupted first fetch, got $first", first is ImageFetchResult.ShaMismatch)
+
+        val second = isolatedFetcher.downloadVerified("/assets/issues/a/display.jpg", expectedSha)
+        assertTrue("Retry must bypass OkHttp cache and succeed, got $second", second is ImageFetchResult.Success)
+        assertEquals(2, server.requestCount)
     }
 }

@@ -5,6 +5,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.os.Build
@@ -15,6 +17,7 @@ import cn.yeliyang.lxhwallpaper.domain.WallpaperTarget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.roundToInt
 
 sealed class WallpaperApplyResult {
     data object Success : WallpaperApplyResult()
@@ -31,21 +34,13 @@ class WallpaperApplier(private val context: Context) {
         val dm = context.getSystemService(DisplayManager::class.java)
         val display = dm?.getDisplay(Display.DEFAULT_DISPLAY)
         if (display != null) {
-            val mode = display.mode
-            if (mode.physicalWidth > 0 && mode.physicalHeight > 0) {
-                val res = context.createDisplayContext(display).resources.displayMetrics
-                // Respect current screen orientation when display is rotated (e.g. landscape tablet)
-                val isLandscape = res.widthPixels > res.heightPixels
-                val physLandscape = mode.physicalWidth > mode.physicalHeight
-                return if (isLandscape == physLandscape) {
-                    mode.physicalWidth to mode.physicalHeight
-                } else {
-                    mode.physicalHeight to mode.physicalWidth
-                }
-            }
             val dmMetrics = context.createDisplayContext(display).resources.displayMetrics
             if (dmMetrics.widthPixels > 0 && dmMetrics.heightPixels > 0) {
                 return dmMetrics.widthPixels to dmMetrics.heightPixels
+            }
+            val mode = display.mode
+            if (mode.physicalWidth > 0 && mode.physicalHeight > 0) {
+                return mode.physicalWidth to mode.physicalHeight
             }
         }
         val res = context.resources.displayMetrics
@@ -68,26 +63,54 @@ class WallpaperApplier(private val context: Context) {
             val (dstW, dstH) = getDeviceDisplaySize()
             val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(verifiedImageFile.absolutePath, boundsOpts)
-            val srcW = boundsOpts.outWidth
-            val srcH = boundsOpts.outHeight
-            if (srcW <= 0 || srcH <= 0) {
+            val rawW = boundsOpts.outWidth
+            val rawH = boundsOpts.outHeight
+            if (rawW <= 0 || rawH <= 0) {
                 return@withContext WallpaperApplyResult.Failed("图片解码失败（无效尺寸）")
             }
 
-            val crop = CropCalculator.computeCrop(srcW, srcH, dstW, dstH, subjectBox)
-            val cropRect = Rect(crop.x, crop.y, crop.x + crop.w, crop.y + crop.h)
-            val sampleSize = computeInSampleSize(crop.w, crop.h, dstW, dstH)
+            val orientation = ExifOrientation.readOrientation(verifiedImageFile)
+            val (orientedW, orientedH) = ExifOrientation.orientedSize(rawW, rawH, orientation)
 
-            croppedBitmap = decodeCroppedRegion(verifiedImageFile, cropRect, sampleSize)
+            // Compute subject-aware crop in upright (EXIF-transposed) coordinates,
+            // then inverse-map back to raw undecoded pixel coordinates for BitmapRegionDecoder.
+            val orientedCrop = CropCalculator.computeCrop(orientedW, orientedH, dstW, dstH, subjectBox)
+            val rawCrop = ExifOrientation.mapOrientedRectToRaw(orientedCrop, rawW, rawH, orientation)
+            val cropRect = Rect(rawCrop.x, rawCrop.y, rawCrop.x + rawCrop.w, rawCrop.y + rawCrop.h)
+            val sampleSize = computeInSampleSize(orientedCrop.w, orientedCrop.h, dstW, dstH)
+
+            croppedBitmap = decodeCroppedRegion(verifiedImageFile, cropRect, rawW, rawH, sampleSize)
                 ?: return@withContext WallpaperApplyResult.Failed("图片区域解码失败")
 
             if (croppedBitmap.width <= 0 || croppedBitmap.height <= 0) {
                 return@withContext WallpaperApplyResult.Failed("裁切结果为空位图")
             }
 
-            val finalBitmap = if (croppedBitmap.width != dstW || croppedBitmap.height != dstH) {
-                scaledBitmap = Bitmap.createScaledBitmap(croppedBitmap, dstW, dstH, true)
-                scaledBitmap
+            val finalBitmap: Bitmap = if (orientation != ExifOrientation.ORIENTATION_NORMAL) {
+                val transformed = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888)
+                val matrix = ExifOrientation.buildOrientationScaleMatrix(
+                    srcBw = croppedBitmap.width,
+                    srcBh = croppedBitmap.height,
+                    dstW = dstW,
+                    dstH = dstH,
+                    orientation = orientation,
+                )
+                val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+                Canvas(transformed).drawBitmap(croppedBitmap, matrix, paint)
+                scaledBitmap = transformed
+                // Release source crop immediately before WallpaperManager Binder IPC
+                croppedBitmap.recycle()
+                croppedBitmap = null
+                transformed
+            } else if (croppedBitmap.width != dstW || croppedBitmap.height != dstH) {
+                val scaled = Bitmap.createScaledBitmap(croppedBitmap, dstW, dstH, true)
+                scaledBitmap = scaled
+                if (scaled !== croppedBitmap) {
+                    // Release source crop immediately before WallpaperManager Binder IPC
+                    croppedBitmap.recycle()
+                    croppedBitmap = null
+                }
+                scaled
             } else {
                 croppedBitmap
             }
@@ -113,7 +136,13 @@ class WallpaperApplier(private val context: Context) {
         }
     }
 
-    private fun decodeCroppedRegion(file: File, rect: Rect, sampleSize: Int): Bitmap? {
+    private fun decodeCroppedRegion(
+        file: File,
+        rect: Rect,
+        rawW: Int,
+        rawH: Int,
+        sampleSize: Int,
+    ): Bitmap? {
         val opts = BitmapFactory.Options().apply {
             inSampleSize = sampleSize
             inPreferredConfig = Bitmap.Config.ARGB_8888
@@ -135,20 +164,28 @@ class WallpaperApplier(private val context: Context) {
 
         if (regionResult != null) return regionResult
 
-        // Fallback for formats not supported by BitmapRegionDecoder on older ROMs
-        val full = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return null
+        // Fallback for formats not supported by BitmapRegionDecoder on older ROMs:
+        // recompute safe full-image sampleSize (long edge <= 4096px, <= 16MP) to avoid 300MB OOM.
+        val fallbackSample = ExifOrientation.computeFallbackSampleSize(rawW, rawH, minSampleSize = sampleSize)
+        val fallbackOpts = BitmapFactory.Options().apply {
+            inSampleSize = fallbackSample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val full = BitmapFactory.decodeFile(file.absolutePath, fallbackOpts) ?: return null
         return try {
-            val sx = (rect.left / sampleSize).coerceIn(0, full.width - 1)
-            val sy = (rect.top / sampleSize).coerceIn(0, full.height - 1)
-            val sw = (rect.width() / sampleSize).coerceIn(1, full.width - sx)
-            val sh = (rect.height() / sampleSize).coerceIn(1, full.height - sy)
+            val scaleX = full.width.toDouble() / rawW.toDouble()
+            val scaleY = full.height.toDouble() / rawH.toDouble()
+            val sx = (rect.left * scaleX).roundToInt().coerceIn(0, full.width - 1)
+            val sy = (rect.top * scaleY).roundToInt().coerceIn(0, full.height - 1)
+            val sw = (rect.width() * scaleX).roundToInt().coerceIn(1, full.width - sx)
+            val sh = (rect.height() * scaleY).roundToInt().coerceIn(1, full.height - sy)
             Bitmap.createBitmap(full, sx, sy, sw, sh)
         } finally {
             full.recycle()
         }
     }
 
-    private fun computeInSampleSize(cropW: Int, cropH: Int, dstW: Int, dstH: Int): Int {
+    internal fun computeInSampleSize(cropW: Int, cropH: Int, dstW: Int, dstH: Int): Int {
         var sample = 1
         while (cropW / (sample * 2) >= dstW && cropH / (sample * 2) >= dstH) {
             sample *= 2

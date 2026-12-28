@@ -11,9 +11,12 @@ const LIQUID_SELECTOR =
 
 let installed = false;
 let activeTarget: HTMLElement | null = null;
+let cachedRect: DOMRect | null = null;
+let pendingRafId = 0;
+let pendingX = 0;
+let pendingY = 0;
 
-function setGlassPointer(el: HTMLElement, clientX: number, clientY: number): void {
-  const rect = el.getBoundingClientRect();
+function applyGlassPointer(el: HTMLElement, rect: DOMRect, clientX: number, clientY: number): void {
   if (rect.width <= 0 || rect.height <= 0) return;
 
   const x = Math.max(0, Math.min(rect.width, clientX - rect.left));
@@ -37,25 +40,69 @@ function setGlassPointer(el: HTMLElement, clientX: number, clientY: number): voi
   el.style.setProperty('--g-active', '1');
 }
 
+function cancelPendingFrame(): void {
+  if (pendingRafId && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(pendingRafId);
+  }
+  pendingRafId = 0;
+}
+
 function clearGlassPointer(el: HTMLElement | null): void {
   if (!el) return;
   el.style.setProperty('--g-active', '0');
+}
+
+function resetActiveTarget(): void {
+  cancelPendingFrame();
+  clearGlassPointer(activeTarget);
+  activeTarget = null;
+  cachedRect = null;
+}
+
+function schedulePointerUpdate(): void {
+  if (pendingRafId || !activeTarget) return;
+  if (typeof requestAnimationFrame !== 'function') {
+    if (!cachedRect) cachedRect = activeTarget.getBoundingClientRect();
+    applyGlassPointer(activeTarget, cachedRect, pendingX, pendingY);
+    return;
+  }
+  pendingRafId = requestAnimationFrame(() => {
+    pendingRafId = 0;
+    if (!activeTarget) return;
+    if (!cachedRect) {
+      cachedRect = activeTarget.getBoundingClientRect();
+    }
+    applyGlassPointer(activeTarget, cachedRect, pendingX, pendingY);
+  });
+}
+
+export function resetLiquidGlassTrackingForTests(): void {
+  resetActiveTarget();
+  installed = false;
 }
 
 export function installLiquidGlassPointerTracking(): void {
   if (installed || typeof window === 'undefined') return;
   installed = true;
 
+  const invalidateRect = () => {
+    cachedRect = null;
+  };
+
   window.addEventListener(
     'pointermove',
     (ev: PointerEvent) => {
       const target = (ev.target as Element | null)?.closest(LIQUID_SELECTOR) as HTMLElement | null;
       if (target !== activeTarget) {
+        cancelPendingFrame();
         clearGlassPointer(activeTarget);
         activeTarget = target;
+        cachedRect = target ? target.getBoundingClientRect() : null;
       }
       if (target) {
-        setGlassPointer(target, ev.clientX, ev.clientY);
+        pendingX = ev.clientX;
+        pendingY = ev.clientY;
+        schedulePointerUpdate();
       }
     },
     { passive: true },
@@ -66,11 +113,15 @@ export function installLiquidGlassPointerTracking(): void {
     (ev: PointerEvent) => {
       const target = (ev.target as Element | null)?.closest(LIQUID_SELECTOR) as HTMLElement | null;
       if (target) {
+        cancelPendingFrame();
         if (activeTarget && activeTarget !== target) {
           clearGlassPointer(activeTarget);
         }
-        activeTarget = target;
-        setGlassPointer(target, ev.clientX, ev.clientY);
+        if (activeTarget !== target || !cachedRect) {
+          activeTarget = target;
+          cachedRect = target.getBoundingClientRect();
+        }
+        applyGlassPointer(target, cachedRect, ev.clientX, ev.clientY);
       }
     },
     { passive: true },
@@ -83,8 +134,7 @@ export function installLiquidGlassPointerTracking(): void {
         const el = activeTarget;
         window.setTimeout(() => {
           if (activeTarget === el) {
-            clearGlassPointer(el);
-            activeTarget = null;
+            resetActiveTarget();
           }
         }, 160);
       }
@@ -92,21 +142,8 @@ export function installLiquidGlassPointerTracking(): void {
     { passive: true },
   );
 
-  window.addEventListener(
-    'pointercancel',
-    () => {
-      clearGlassPointer(activeTarget);
-      activeTarget = null;
-    },
-    { passive: true },
-  );
-
-  document.addEventListener(
-    'mouseleave',
-    () => {
-      clearGlassPointer(activeTarget);
-      activeTarget = null;
-    },
-    { passive: true },
-  );
+  window.addEventListener('pointercancel', resetActiveTarget, { passive: true });
+  window.addEventListener('resize', invalidateRect, { passive: true });
+  window.addEventListener('scroll', invalidateRect, { passive: true, capture: true });
+  document.addEventListener('mouseleave', resetActiveTarget, { passive: true });
 }

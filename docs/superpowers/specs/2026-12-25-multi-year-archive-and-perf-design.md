@@ -1,5 +1,7 @@
 # LxhGET- 历年节气归档（2016–2030+）、年份切换器与全链路渲染提速设计规格
 
+> Status: Historical Spec (Superseded by v1.2.0)
+
 - **日期**：2026-12-25
 - **范围**：数据协议（JSON Schema） + Python 发布工具链（`tools/lxh_tool/`） + 静态 Web 端（`web/`） + 托管缓存头（`web/public/_headers`）
 - **兼容性承诺**：**100% 向后兼容已发布的 Android v1.0.0**（不改动 Android 代码，不发 v1.1.0）

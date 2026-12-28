@@ -5,9 +5,11 @@ import {
   extractHueAccentFromRgba,
   formatMinutesHHMM,
   getBeijingSunTimes,
+  getSchemeStorageKey,
   getSunTimesForLocation,
   resolveAutoScheme,
   resolveGeoLocationForTimezone,
+  resolveLocalGeoLocation,
   resolveSchemeForMode,
 } from '../theme';
 
@@ -70,7 +72,7 @@ describe('dynamic artwork theme and local sunrise/sunset auto switching', () => 
     expect(unknownLoc.lon).toBeCloseTo(-105, 1);
 
     // Arctic polar day & polar night (Longyearbyen 78.22°N)
-    const arctic = { lat: 78.22, lon: 15.63, label: '北极', source: 'geolocation' as const };
+    const arctic = { lat: 78.22, lon: 15.63, label: '北极', source: 'fallback' as const };
     expect(resolveAutoScheme(new Date('2026-06-21T02:00:00+02:00'), arctic, 120)).toBe('day');
     expect(resolveAutoScheme(new Date('2026-12-22T12:00:00+01:00'), arctic, 60)).toBe('night');
   });
@@ -83,9 +85,16 @@ describe('dynamic artwork theme and local sunrise/sunset auto switching', () => 
     expect(resolveAutoScheme(new Date('2026-12-24T17:10:00+08:00'), BEIJING_LOCATION, 480)).toBe('night');
 
     // Chengdu (30.57°N, 104.07°E, UTC+8) Dec 24: sunrise ~07:57, sunset ~18:04 CST
-    const chengdu = { lat: 30.57, lon: 104.07, label: '当地', source: 'geolocation' as const };
+    const chengdu = { lat: 30.57, lon: 104.07, label: '成都', source: 'timezone' as const };
     expect(resolveAutoScheme(new Date('2026-12-24T17:30:00+08:00'), chengdu, 480)).toBe('day');
     expect(resolveAutoScheme(new Date('2026-12-24T18:20:00+08:00'), chengdu, 480)).toBe('night');
+  });
+
+  it('resolves zero-permission timezone location and namespaces scheme storage key', () => {
+    const loc = resolveLocalGeoLocation(new Date('2026-12-24T12:00:00Z'));
+    expect(['timezone', 'fallback']).toContain(loc.source);
+    expect(getSchemeStorageKey('lxh-solar-terms')).toBe('lxh-solar-terms_scheme_mode');
+    expect(getSchemeStorageKey('custom-gallery')).toBe('custom-gallery_scheme_mode');
   });
 
   it('resolves explicit day/night overrides and auto mode consistently', () => {

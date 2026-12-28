@@ -1,5 +1,6 @@
 package cn.yeliyang.lxhwallpaper.ui
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.ColorStateList
@@ -71,9 +72,12 @@ object LiquidGlassViewHelper {
         }
     }
 
+    private var cachedBlurSourceId: Int = 0
+    private var cachedBlurBitmap: Bitmap? = null
+
     /**
      * Populates a full-bleed Gaussian-blurred artwork wash behind translucent glass cards/buttons.
-     * Uses real GPU RenderEffect on Android 12+ (API 31+) and fast 2-pass blur on API 26-30.
+     * Uses real GPU RenderEffect on Android 12+ (API 31+) and cached 2-pass blur on API 26-30.
      */
     fun applyArtworkGaussianWash(target: ImageView, source: Bitmap, scheme: ColorScheme) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -82,7 +86,15 @@ object LiquidGlassViewHelper {
                 RenderEffect.createBlurEffect(58f, 58f, Shader.TileMode.CLAMP),
             )
         } else {
-            val blurred = fastGaussianBlur(source, targetW = 96, targetH = 160, radius = 10)
+            val sourceId = System.identityHashCode(source)
+            val blurred = if (cachedBlurSourceId == sourceId && cachedBlurBitmap?.isRecycled == false) {
+                cachedBlurBitmap!!
+            } else {
+                fastGaussianBlur(source, targetW = 96, targetH = 160, radius = 10).also {
+                    cachedBlurSourceId = sourceId
+                    cachedBlurBitmap = it
+                }
+            }
             target.setImageBitmap(blurred)
         }
         target.alpha = if (scheme == ColorScheme.DAY) 0.34f else 0.40f
@@ -463,6 +475,7 @@ object LiquidGlassViewHelper {
     @SuppressLint("ClickableViewAccessibility")
     fun attachLiquidPressFeedback(view: View, pressScale: Float = 0.965f) {
         view.setOnTouchListener { v, event ->
+            if (!ValueAnimator.areAnimatorsEnabled()) return@setOnTouchListener false
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     v.animate()

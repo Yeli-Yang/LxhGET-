@@ -1,3 +1,5 @@
+import { getStorageKey } from './config';
+
 export type ColorScheme = 'day' | 'night';
 export type SchemeMode = 'auto' | 'day' | 'night';
 
@@ -5,7 +7,7 @@ export interface GeoLocation {
   lat: number;
   lon: number;
   label: string;
-  source: 'geolocation' | 'timezone' | 'fallback';
+  source: 'timezone' | 'fallback';
 }
 
 export interface SunTimes {
@@ -43,9 +45,10 @@ const MS_PER_DAY = 86_400_000;
 const DEG_TO_RAD = Math.PI / 180;
 const RAD_TO_DEG = 180 / Math.PI;
 const OFFICIAL_ZENITH_RAD = 90.833 * DEG_TO_RAD;
-const SCHEME_STORAGE_KEY = 'lxh_scheme_mode';
-const GEO_STORAGE_KEY = 'lxh_geo_coords';
-const GEO_CACHE_TTL_MS = 7 * MS_PER_DAY;
+
+export function getSchemeStorageKey(projectId?: string): string {
+  return getStorageKey('scheme_mode', projectId);
+}
 
 /** Representative city coordinates for major IANA timezones (zero-permission instant fallback). */
 const TIMEZONE_COORDS: Readonly<Record<string, readonly [number, number, string]>> = {
@@ -165,58 +168,7 @@ export function resolveGeoLocationForTimezone(
   };
 }
 
-export function loadCachedGeoLocation(nowMs: number = Date.now()): GeoLocation | null {
-  try {
-    const raw = window.localStorage.getItem(GEO_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { lat?: unknown; lon?: unknown; savedAt?: unknown };
-    if (
-      typeof parsed.lat === 'number' &&
-      typeof parsed.lon === 'number' &&
-      typeof parsed.savedAt === 'number' &&
-      Math.abs(parsed.lat) <= 90 &&
-      Math.abs(parsed.lon) <= 180 &&
-      nowMs - parsed.savedAt <= GEO_CACHE_TTL_MS
-    ) {
-      return {
-        lat: parsed.lat,
-        lon: parsed.lon,
-        label: '当地',
-        source: 'geolocation',
-      };
-    }
-  } catch {
-    // Ignore invalid/blocked storage
-  }
-  return null;
-}
-
-export function saveCachedGeoLocation(lat: number, lon: number, nowMs: number = Date.now()): GeoLocation {
-  // Round to 0.1 deg (~11 km) for privacy while keeping sunrise/sunset within ~30 seconds
-  const roundedLat = Math.round(Math.max(-90, Math.min(90, lat)) * 10) / 10;
-  const roundedLon = Math.round(Math.max(-180, Math.min(180, lon)) * 10) / 10;
-  try {
-    window.localStorage.setItem(
-      GEO_STORAGE_KEY,
-      JSON.stringify({ lat: roundedLat, lon: roundedLon, savedAt: nowMs }),
-    );
-  } catch {
-    // Ignore storage errors
-  }
-  return {
-    lat: roundedLat,
-    lon: roundedLon,
-    label: '当地',
-    source: 'geolocation',
-  };
-}
-
 export function resolveLocalGeoLocation(now: Date = new Date()): GeoLocation {
-  if (typeof window !== 'undefined') {
-    const cached = loadCachedGeoLocation(now.getTime());
-    if (cached) return cached;
-  }
-
   let tz: string | undefined;
   try {
     tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -357,56 +309,10 @@ export function resolveSchemeForMode(
   return mode === 'auto' ? resolveAutoScheme(now, location, utcOffsetMinutes) : mode;
 }
 
-/** Silently refreshes coarse coordinates ONLY if browser geolocation was already granted (zero prompt). */
-export function refreshGeoSilentlyIfGranted(onUpdate: (loc: GeoLocation) => void): void {
-  if (typeof navigator === 'undefined' || !navigator.geolocation || !navigator.permissions?.query) {
-    return;
-  }
-  navigator.permissions
-    .query({ name: 'geolocation' })
-    .then((status) => {
-      if (status.state !== 'granted') return;
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          const saved = saveCachedGeoLocation(pos.coords.latitude, pos.coords.longitude);
-          onUpdate(saved);
-        },
-        () => {
-          // Silently keep timezone estimation
-        },
-        { enableHighAccuracy: false, maximumAge: 6 * 3600 * 1000, timeout: 5000 },
-      );
-    })
-    .catch(() => {
-      // Permissions API unavailable or blocked; silently ignore
-    });
-}
-
-/** Opt-in coarse geolocation request (called only on explicit second click of active A mode). */
-export function requestCoarseGeoLocation(
-  onUpdate: (loc: GeoLocation) => void,
-  onDone?: () => void,
-): void {
-  if (typeof navigator === 'undefined' || !navigator.geolocation) {
-    onDone?.();
-    return;
-  }
-  navigator.geolocation.getCurrentPosition(
-    (pos) => {
-      const saved = saveCachedGeoLocation(pos.coords.latitude, pos.coords.longitude);
-      onUpdate(saved);
-      onDone?.();
-    },
-    () => {
-      onDone?.();
-    },
-    { enableHighAccuracy: false, maximumAge: 6 * 3600 * 1000, timeout: 8000 },
-  );
-}
-
-export function loadSavedSchemeMode(): SchemeMode {
+export function loadSavedSchemeMode(projectId?: string): SchemeMode {
+  const key = getSchemeStorageKey(projectId);
   try {
-    const raw = window.localStorage.getItem(SCHEME_STORAGE_KEY);
+    const raw = window.localStorage.getItem(key);
     if (raw === 'auto' || raw === 'day' || raw === 'night') {
       return raw;
     }
@@ -416,9 +322,10 @@ export function loadSavedSchemeMode(): SchemeMode {
   return 'auto';
 }
 
-export function saveSchemeMode(mode: SchemeMode): void {
+export function saveSchemeMode(mode: SchemeMode, projectId?: string): void {
+  const key = getSchemeStorageKey(projectId);
   try {
-    window.localStorage.setItem(SCHEME_STORAGE_KEY, mode);
+    window.localStorage.setItem(key, mode);
   } catch {
     // Ignore storage access errors
   }

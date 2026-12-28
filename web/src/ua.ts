@@ -6,3 +6,8 @@ export function detectInAppBrowser(userAgent: string): string | null {
   if (/Weibo/i.test(ua)) return '微博';
   return null;
 }
+
+export function isIosUserAgent(userAgent: string): boolean {
+  const ua = userAgent || '';
+  return /iPhone|iPad|iPod/i.test(ua);
+}

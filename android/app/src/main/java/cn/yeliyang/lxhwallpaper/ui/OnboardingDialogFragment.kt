@@ -2,6 +2,7 @@ package cn.yeliyang.lxhwallpaper.ui
 
 import android.Manifest
 import android.app.Dialog
+import android.content.DialogInterface
 import android.os.Build
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -18,6 +19,7 @@ import cn.yeliyang.lxhwallpaper.domain.SchemeMode
 import cn.yeliyang.lxhwallpaper.domain.ThemeEngine
 import cn.yeliyang.lxhwallpaper.domain.WallpaperTarget
 import cn.yeliyang.lxhwallpaper.wallpaper.KeepAliveHelper
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 class OnboardingDialogFragment : DialogFragment() {
@@ -32,6 +34,7 @@ class OnboardingDialogFragment : DialogFragment() {
 
     private var _binding: DialogOnboardingBinding? = null
     private val binding get() = _binding!!
+    private var checklistJob: Job? = null
 
     private val notifLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -81,7 +84,15 @@ class OnboardingDialogFragment : DialogFragment() {
         refreshKeepAliveChecklist()
     }
 
+    override fun onDismiss(dialog: DialogInterface) {
+        checklistJob?.cancel()
+        checklistJob = null
+        super.onDismiss(dialog)
+    }
+
     override fun onDestroyView() {
+        checklistJob?.cancel()
+        checklistJob = null
         super.onDestroyView()
         _binding = null
     }
@@ -90,6 +101,7 @@ class OnboardingDialogFragment : DialogFragment() {
         val ctx = requireContext()
         val app = ctx.applicationContext as LxhApp
         val profile = KeepAliveHelper.currentProfile()
+        val isSolar = BuildConfig.CADENCE == "solar_terms"
 
         // Let the dialog window's own rounded translucent glass + Android 12+ live blur shine cleanly
         binding.onboardingRoot.background = null
@@ -97,6 +109,11 @@ class OnboardingDialogFragment : DialogFragment() {
         binding.tvOnboardingEyebrow.background = LiquidGlassViewHelper.buildPillBadge(ctx, palette.accentSoft)
         binding.tvOnboardingEyebrow.setTextColor(palette.accent)
         binding.tvOnboardingTitle.setTextColor(palette.ink)
+        binding.tvOnboardingDesc.text = if (isSolar) {
+            "选好壁纸生效范围并打开必要的后台保活，之后每逢官方更新节气图都会安静自动换上，不必反复折腾。"
+        } else {
+            "选好壁纸生效范围并打开必要的后台保活，之后每逢官方发布新作品都会安静自动换上，不必反复折腾。"
+        }
         binding.tvOnboardingDesc.setTextColor(palette.inkSoft)
         binding.tvStep1Heading.setTextColor(palette.ink)
         binding.tvStep2Heading.setTextColor(palette.ink)
@@ -105,6 +122,7 @@ class OnboardingDialogFragment : DialogFragment() {
         LiquidGlassViewHelper.styleRadio(binding.rbBoth, palette)
         LiquidGlassViewHelper.styleRadio(binding.rbLock, palette)
         LiquidGlassViewHelper.styleRadio(binding.rbHome, palette)
+        binding.swAutoUpdate.text = if (isSolar) "开启节气自动换壁纸" else "开启自动换壁纸"
         LiquidGlassViewHelper.styleSwitch(binding.swAutoUpdate, palette)
 
         binding.rowNotif.background = LiquidGlassViewHelper.buildInnerGlassCard(ctx, palette, cornerRadiusDp = 16f)
@@ -129,6 +147,8 @@ class OnboardingDialogFragment : DialogFragment() {
         binding.btnGrantBattery.applyLiquidStyle(palette, accent = false)
         binding.btnGrantHibernation.applyLiquidStyle(palette, accent = false)
         binding.btnOpenOemAutostart.applyLiquidStyle(palette, accent = false)
+        binding.btnFinishAndApply.text = if (isSolar) "完成并立即换上最新节气" else "完成并立即换上最新壁纸"
+        binding.btnFinishSaveOnly.text = if (isSolar) "仅保存设置（下次节气自动生效）" else "仅保存设置（下次更新自动生效）"
         binding.btnFinishAndApply.applyLiquidStyle(palette, accent = true)
         binding.btnFinishSaveOnly.applyLiquidStyle(palette, accent = false)
 
@@ -167,7 +187,7 @@ class OnboardingDialogFragment : DialogFragment() {
             binding.tvOemTitle.text = "${profile.vendorLabel} 后台保活与自启动"
             binding.tvOemDesc.text = profile.guidanceText
             binding.btnOpenOemAutostart.setOnClickListener {
-                lifecycleScope.launch {
+                app.applicationScope.launch {
                     app.prefs.markOemAutostartVisited()
                 }
                 KeepAliveHelper.launchOemAutostartSettings(ctx)
@@ -182,51 +202,55 @@ class OnboardingDialogFragment : DialogFragment() {
     }
 
     private fun refreshKeepAliveChecklist() {
-        if (_binding == null || !isAdded) return
+        val b = _binding ?: return
+        if (!isAdded) return
         val ctx = requireContext()
         val app = ctx.applicationContext as LxhApp
 
         val notifOk = KeepAliveHelper.isNotificationsGranted(ctx)
-        binding.btnGrantNotif.text = if (notifOk) "已开启" else "去开启"
-        binding.btnGrantNotif.isEnabled = !notifOk
-        binding.btnGrantNotif.alpha = if (notifOk) 0.55f else 1f
+        b.btnGrantNotif.text = if (notifOk) "已开启" else "去开启"
+        b.btnGrantNotif.isEnabled = !notifOk
+        b.btnGrantNotif.alpha = if (notifOk) 0.55f else 1f
 
         val batteryOk = KeepAliveHelper.isBatteryOptimizationIgnored(ctx)
-        binding.btnGrantBattery.text = if (batteryOk) "已加入" else "一键加入"
-        binding.btnGrantBattery.isEnabled = !batteryOk
-        binding.btnGrantBattery.alpha = if (batteryOk) 0.55f else 1f
+        b.btnGrantBattery.text = if (batteryOk) "已加入" else "一键加入"
+        b.btnGrantBattery.isEnabled = !batteryOk
+        b.btnGrantBattery.alpha = if (batteryOk) 0.55f else 1f
 
         if (KeepAliveHelper.shouldShowHibernationStep()) {
             val hibernationOk = KeepAliveHelper.isAppHibernationExempt(ctx)
-            binding.btnGrantHibernation.text = if (hibernationOk) "已关闭" else "去关闭"
-            binding.btnGrantHibernation.isEnabled = !hibernationOk
-            binding.btnGrantHibernation.alpha = if (hibernationOk) 0.55f else 1f
+            b.btnGrantHibernation.text = if (hibernationOk) "已关闭" else "去关闭"
+            b.btnGrantHibernation.isEnabled = !hibernationOk
+            b.btnGrantHibernation.alpha = if (hibernationOk) 0.55f else 1f
         }
 
-        lifecycleScope.launch {
+        checklistJob?.cancel()
+        checklistJob = lifecycleScope.launch {
             val visited = app.prefs.current().oemAutostartVisited
-            if (_binding != null) {
-                binding.btnOpenOemAutostart.text = if (visited) "已前往" else "去设置"
-            }
+            val currentBinding = _binding ?: return@launch
+            if (!isAdded) return@launch
+            currentBinding.btnOpenOemAutostart.text = if (visited) "已前往" else "去设置"
         }
     }
 
     private fun selectedTarget(): WallpaperTarget? {
-        return when (binding.rgTarget.checkedRadioButtonId) {
-            binding.rbBoth.id -> WallpaperTarget.BOTH
-            binding.rbLock.id -> WallpaperTarget.LOCK
-            binding.rbHome.id -> WallpaperTarget.HOME
+        val b = _binding ?: return null
+        return when (b.rgTarget.checkedRadioButtonId) {
+            b.rbBoth.id -> WallpaperTarget.BOTH
+            b.rbLock.id -> WallpaperTarget.LOCK
+            b.rbHome.id -> WallpaperTarget.HOME
             else -> null
         }
     }
 
     private fun submit(applyImmediately: Boolean) {
+        val b = _binding ?: return
         val target = selectedTarget()
         if (target == null) {
-            binding.tvTargetError.visibility = View.VISIBLE
+            b.tvTargetError.visibility = View.VISIBLE
             return
         }
-        val autoUpdate = binding.swAutoUpdate.isChecked
+        val autoUpdate = b.swAutoUpdate.isChecked
         (activity as? Listener)?.onOnboardingFinished(
             target = target,
             autoUpdate = autoUpdate,

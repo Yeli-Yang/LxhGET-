@@ -209,8 +209,11 @@ def test_stage_variants_retention_remove_apk_and_verify(tmp_path):
     daxue = manifest["issues"][1]
     assert daxue["display"]["w"] == 1200 and daxue["display"]["h"] == 1200
 
-    # APK staged with matching SHA-256
-    assert manifest["app_release"]["sha256"] == hashlib.sha256(apk_bytes).hexdigest()
+    # APK staged with content-hashed filename and matching SHA-256
+    apk_sha = hashlib.sha256(apk_bytes).hexdigest()
+    assert manifest["app_release"]["sha256"] == apk_sha
+    assert manifest["app_release"]["apk_url"] == f"/downloads/app/lxh-1.0.0.{apk_sha[:8]}.apk"
+    assert (out_dist / "downloads" / "app" / f"lxh-1.0.0.{apk_sha[:8]}.apk").exists()
 
     # iOS latest points to absolute URLs
     assert ios_latest["issue_id"] == "2026-12-22-dongzhi"
@@ -361,3 +364,261 @@ def test_multi_year_solar_term_archive_cache_and_verify(tmp_path):
     ccache, out_cache = run_cli(["verify", "--dist", str(out_dist1), "--schema-dir", str(REPO_ROOT / "schema")])
     assert ccache == 3
     assert any(".cache" in e for e in out_cache["errors"])
+
+
+def test_exif_transpose_icc_passthrough_and_apk_hash_dedup(tmp_path):
+    from PIL import ImageCms
+
+    private_dir = tmp_path / "private"
+    web_dist = _make_web_dist(tmp_path)
+    out_dist = tmp_path / "dist"
+
+    # Build a 400x800 JPEG with EXIF Orientation=6 (visual 800x400) and embedded ICC profile
+    srgb_profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    raw_jpg = tmp_path / "rotated_icc.jpg"
+    im = Image.new("RGB", (400, 800), (190, 90, 60))
+    exif = Image.Exif()
+    exif[274] = 6
+    im.save(raw_jpg, format="JPEG", exif=exif.tobytes(), icc_profile=srgb_profile)
+
+    c_reg, out_reg = run_cli([
+        "register",
+        "--input", str(raw_jpg),
+        "--issue", "2026-12-22-dongzhi",
+        "--date", "2026-12-22",
+        "--title", "冬至",
+        "--term-key", "dongzhi",
+        "--box", "0.25,0.25,0.5,0.5",
+        "--source-credit", "官方",
+        "--private-dir", str(private_dir),
+    ])
+    assert c_reg == 0, out_reg
+    assert out_reg["data"]["orig_size"] == [800, 400]
+
+    # Pre-hashed APK filename must NOT double-append hash
+    rel_dir = private_dir / "releases"
+    rel_dir.mkdir(parents=True, exist_ok=True)
+    apk_bytes = b"PK\x03\x04ALREADY_HASHED_APK" * 64
+    apk_sha = hashlib.sha256(apk_bytes).hexdigest()
+    prehashed_name = f"lxh-1.2.0.{apk_sha[:8]}.apk"
+    (rel_dir / prehashed_name).write_bytes(apk_bytes)
+    (rel_dir / "release.json").write_text(json.dumps({
+        "version_code": 3,
+        "version_name": "1.2.0",
+        "apk_filename": prehashed_name,
+        "min_sdk": 26,
+        "notes": "Prehashed",
+    }), encoding="utf-8")
+
+    c_stage, out_stage = run_cli([
+        "stage",
+        "--config", str(REPO_ROOT / "config" / "project.config.json"),
+        "--web-dist", str(web_dist),
+        "--private-dir", str(private_dir),
+        "--out", str(out_dist),
+        "--today", "2026-12-22",
+    ])
+    assert c_stage == 0, out_stage
+
+    manifest = json.loads((out_dist / "v1" / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["app_release"]["apk_url"] == f"/downloads/app/{prehashed_name}"
+
+    issue = manifest["issues"][0]
+    assert (issue["orig"]["w"], issue["orig"]["h"]) == (800, 400)
+    assert (issue["display"]["w"], issue["display"]["h"]) == (800, 400)
+    assert (issue["thumb"]["w"], issue["thumb"]["h"]) == (640, 320)
+
+    # Display JPEG and Thumb WebP both preserve ICC profile and have transposed pixel geometry
+    with Image.open(out_dist / issue["display"]["url"].lstrip("/")) as disp_im:
+        assert disp_im.size == (800, 400)
+        assert disp_im.info.get("icc_profile") == srgb_profile
+    with Image.open(out_dist / issue["thumb"]["url"].lstrip("/")) as thumb_im:
+        assert thumb_im.size == (640, 320)
+        assert thumb_im.info.get("icc_profile") == srgb_profile
+
+    # Verify passes cleanly even when orig retains EXIF rotation tag
+    c_ver, out_ver = run_cli(["verify", "--dist", str(out_dist), "--schema-dir", str(REPO_ROOT / "schema")])
+    assert c_ver == 0, out_ver
+
+
+def test_register_guards_size_traversal_and_atomic_extension_switch(tmp_path):
+    private_dir = tmp_path / "private"
+
+    # Reject >25 MiB image at register entry
+    huge_png = tmp_path / "huge.png"
+    with huge_png.open("wb") as f:
+        f.seek(25 * 1024 * 1024 + 10)
+        f.write(b"\x00")
+    c_big, out_big = run_cli([
+        "register",
+        "--input", str(huge_png),
+        "--issue", "2026-12-22-huge",
+        "--date", "2026-12-22",
+        "--title", "超大图",
+        "--box", "0.2,0.2,0.5,0.5",
+        "--source-credit", "官方",
+        "--private-dir", str(private_dir),
+    ])
+    assert c_big == 2
+    assert any("25" in e for e in out_big["errors"])
+
+    # Reject path traversal on remove
+    c_rm_bad, out_rm_bad = run_cli([
+        "remove", "--issue", "../escape", "--private-dir", str(private_dir)
+    ])
+    assert c_rm_bad == 2
+    assert out_rm_bad["ok"] is False
+
+    # Atomic revise switching extension (.png -> .jpg) leaves no .tmp and cleans old .png
+    img_png = tmp_path / "v1.png"
+    img_jpg = tmp_path / "v2.jpg"
+    generate_fixture(img_png, 800, 800, seed=41, label="v1")
+    generate_fixture(img_jpg, 800, 800, seed=42, label="v2")
+    assert run_cli([
+        "register", "--input", str(img_png), "--issue", "2026-12-22-ext",
+        "--date", "2026-12-22", "--title", "冬至", "--box", "0.2,0.2,0.5,0.5",
+        "--source-credit", "官方", "--private-dir", str(private_dir),
+    ])[0] == 0
+    assert (private_dir / "issues" / "2026-12-22-ext" / "orig.png").exists()
+
+    assert run_cli([
+        "register", "--input", str(img_jpg), "--issue", "2026-12-22-ext",
+        "--date", "2026-12-22", "--title", "冬至", "--box", "0.2,0.2,0.5,0.5",
+        "--source-credit", "官方", "--private-dir", str(private_dir), "--revise",
+    ])[0] == 0
+    issue_dir = private_dir / "issues" / "2026-12-22-ext"
+    assert (issue_dir / "orig.jpg").exists()
+    assert not (issue_dir / "orig.png").exists()
+    assert not list(issue_dir.glob("*.tmp"))
+
+
+def test_stage_guards_tampered_orig_unsafe_apk_and_dangerous_out_dist(tmp_path):
+    private_dir = tmp_path / "private"
+    web_dist = _make_web_dist(tmp_path)
+    out_dist = tmp_path / "dist"
+
+    img = tmp_path / "clean.png"
+    generate_fixture(img, 800, 800, seed=51, label="Clean")
+    assert run_cli([
+        "register", "--input", str(img), "--issue", "2026-12-22-dongzhi",
+        "--date", "2026-12-22", "--title", "冬至", "--term-key", "dongzhi",
+        "--box", "0.2,0.2,0.5,0.5", "--source-credit", "官方", "--private-dir", str(private_dir),
+    ])[0] == 0
+
+    # 1. Dangerous out_dist guardrails: contains .git / issues / keys / src or equals private_dir
+    for marker in (".git", "issues", "keys", "src"):
+        danger_dir = tmp_path / f"danger_{marker.lstrip('.')}"
+        (danger_dir / marker).mkdir(parents=True)
+        sentinel = danger_dir / marker / "keep.txt"
+        sentinel.write_text("do not delete", encoding="utf-8")
+        c_d, out_d = run_cli([
+            "stage", "--config", str(REPO_ROOT / "config" / "project.config.json"),
+            "--web-dist", str(web_dist), "--private-dir", str(private_dir),
+            "--out", str(danger_dir), "--today", "2026-12-22",
+        ])
+        assert c_d == 2, out_d
+        assert sentinel.exists(), f"Guardrail failed to protect {danger_dir}"
+
+    c_priv, _ = run_cli([
+        "stage", "--config", str(REPO_ROOT / "config" / "project.config.json"),
+        "--web-dist", str(web_dist), "--private-dir", str(private_dir),
+        "--out", str(private_dir), "--today", "2026-12-22",
+    ])
+    assert c_priv == 2
+    assert (private_dir / "issues" / "2026-12-22-dongzhi" / "issue.json").exists()
+
+    # 2. Unsafe apk_filename in release.json (path traversal) rejected
+    rel_dir = private_dir / "releases"
+    rel_dir.mkdir(parents=True, exist_ok=True)
+    (rel_dir / "release.json").write_text(json.dumps({
+        "version_code": 1,
+        "version_name": "1.0.0",
+        "apk_filename": "../evil.apk",
+        "min_sdk": 26,
+        "notes": "bad",
+    }), encoding="utf-8")
+    c_apk, out_apk = run_cli([
+        "stage", "--config", str(REPO_ROOT / "config" / "project.config.json"),
+        "--web-dist", str(web_dist), "--private-dir", str(private_dir),
+        "--out", str(out_dist), "--today", "2026-12-22",
+    ])
+    assert c_apk == 2
+    assert any("apk_filename" in e for e in out_apk["errors"])
+    (rel_dir / "release.json").unlink()
+
+    # 3. Tampered orig on disk vs issue.json orig_sha256 rejected
+    orig_disk = private_dir / "issues" / "2026-12-22-dongzhi" / "orig.png"
+    orig_backup = orig_disk.read_bytes()
+    orig_disk.write_bytes(orig_backup + b"CORRUPT")
+    c_sha, out_sha = run_cli([
+        "stage", "--config", str(REPO_ROOT / "config" / "project.config.json"),
+        "--web-dist", str(web_dist), "--private-dir", str(private_dir),
+        "--out", str(out_dist), "--today", "2026-12-22",
+    ])
+    assert c_sha == 2
+    assert any("sha-256" in e.lower() for e in out_sha["errors"])
+    orig_disk.write_bytes(orig_backup)
+
+    # 4. Invalid issue.json rejected by issue-meta.schema.json
+    meta_file = private_dir / "issues" / "2026-12-22-dongzhi" / "issue.json"
+    meta_data = json.loads(meta_file.read_text(encoding="utf-8"))
+    meta_data["unexpected_field"] = "boom"
+    meta_file.write_text(json.dumps(meta_data), encoding="utf-8")
+    c_schema, out_schema = run_cli([
+        "stage", "--config", str(REPO_ROOT / "config" / "project.config.json"),
+        "--web-dist", str(web_dist), "--private-dir", str(private_dir),
+        "--out", str(out_dist), "--today", "2026-12-22",
+    ])
+    assert c_schema == 3, out_schema
+
+
+def test_verify_checks_ios_latest_consistency_and_reverse_orphans(tmp_path):
+    private_dir = tmp_path / "private"
+    web_dist = _make_web_dist(tmp_path)
+    out_dist = tmp_path / "dist"
+
+    img = tmp_path / "sample.png"
+    generate_fixture(img, 900, 1200, seed=61, label="Dongzhi")
+    assert run_cli([
+        "register", "--input", str(img), "--issue", "2026-12-22-dongzhi",
+        "--date", "2026-12-22", "--title", "冬至", "--term-key", "dongzhi",
+        "--box", "0.25,0.25,0.5,0.5", "--source-credit", "官方", "--private-dir", str(private_dir),
+    ])[0] == 0
+
+    assert run_cli([
+        "stage", "--config", str(REPO_ROOT / "config" / "project.config.json"),
+        "--web-dist", str(web_dist), "--private-dir", str(private_dir),
+        "--out", str(out_dist), "--today", "2026-12-22",
+    ])[0] == 0
+
+    assert run_cli(["verify", "--dist", str(out_dist), "--schema-dir", str(REPO_ROOT / "schema")])[0] == 0
+
+    # 1. Tamper v1/ios/latest.json while keeping valid schema -> verify MUST reject mismatch
+    ios_path = out_dist / "v1" / "ios" / "latest.json"
+    ios_backup = ios_path.read_text(encoding="utf-8")
+    ios_bad = json.loads(ios_backup)
+    ios_bad["title"] = "错误标题"
+    ios_bad["sha256"] = "0" * 64
+    ios_path.write_text(json.dumps(ios_bad, ensure_ascii=False), encoding="utf-8")
+    c_ios, out_ios = run_cli(["verify", "--dist", str(out_dist), "--schema-dir", str(REPO_ROOT / "schema")])
+    assert c_ios == 3
+    assert any("latest.json" in e and "title" in e for e in out_ios["errors"])
+    assert any("latest.json" in e and "sha256" in e for e in out_ios["errors"])
+    ios_path.write_text(ios_backup, encoding="utf-8")
+
+    # 2. Reverse orphan scan under dist/assets/issues/, dist/v1/years/, dist/downloads/app/
+    orphans = [
+        out_dist / "assets" / "issues" / "2020-01-01-orphan" / "display.deadbeef.jpg",
+        out_dist / "v1" / "years" / "1999.deadbeef.json",
+        out_dist / "downloads" / "app" / "stray-1.0.0.apk",
+    ]
+    for orphan in orphans:
+        orphan.parent.mkdir(parents=True, exist_ok=True)
+        orphan.write_bytes(b"orphan")
+        c_orp, out_orp = run_cli(["verify", "--dist", str(out_dist), "--schema-dir", str(REPO_ROOT / "schema")])
+        assert c_orp == 3, f"Expected orphan {orphan} to fail verify"
+        assert any("orphan" in e.lower() for e in out_orp["errors"]), out_orp["errors"]
+        orphan.unlink()
+
+    # Clean again after removing orphans
+    assert run_cli(["verify", "--dist", str(out_dist), "--schema-dir", str(REPO_ROOT / "schema")])[0] == 0

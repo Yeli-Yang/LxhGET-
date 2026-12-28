@@ -7,13 +7,13 @@ const root = document.getElementById('app');
 const config = getProjectConfig();
 
 if (root) {
-  const cached = loadCachedManifest();
+  const cached = loadCachedManifest(config.project_id);
   let lastFingerprint = cached ? manifestFingerprint(cached) : null;
   let shell: AppShell;
 
   const load = async () => {
     try {
-      const fresh = await fetchManifest();
+      const fresh = await fetchManifest(config.project_id);
       const nextFp = manifestFingerprint(fresh);
       if (nextFp !== lastFingerprint) {
         lastFingerprint = nextFp;
@@ -21,7 +21,8 @@ if (root) {
       }
     } catch (err) {
       if (!cached) {
-        const msg = err instanceof Error ? err.message : '加载节气画廊失败';
+        const fallbackMsg = config.cadence === 'solar_terms' ? '加载节气画廊失败' : '加载作品画廊失败';
+        const msg = err instanceof Error ? err.message : fallbackMsg;
         shell.updateData(null, msg);
       }
     }

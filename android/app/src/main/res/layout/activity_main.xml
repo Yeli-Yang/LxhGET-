@@ -37,7 +37,6 @@
                 android:layout_marginEnd="10dp"
                 android:layout_weight="1"
                 android:clickable="true"
-                android:contentDescription="返回嘿·节气默认主界面"
                 android:focusable="true"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
@@ -148,29 +147,15 @@
             </FrameLayout>
 
             <!-- Circular Liquid Glass settings trigger -->
-            <FrameLayout
+            <ImageButton
+                android:id="@+id/btnSettings"
                 android:layout_width="36dp"
-                android:layout_height="36dp">
-
-                <ImageButton
-                    android:id="@+id/btnSettings"
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
-                    android:background="@android:color/transparent"
-                    android:contentDescription="@string/settings"
-                    android:padding="9dp"
-                    android:scaleType="centerInside"
-                    android:src="@drawable/ic_settings_sliders" />
-
-                <View
-                    android:id="@+id/settingsDot"
-                    android:layout_width="8dp"
-                    android:layout_height="8dp"
-                    android:layout_gravity="top|end"
-                    android:layout_marginTop="2dp"
-                    android:layout_marginEnd="2dp"
-                    android:visibility="gone" />
-            </FrameLayout>
+                android:layout_height="36dp"
+                android:background="@android:color/transparent"
+                android:contentDescription="@string/settings"
+                android:padding="9dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_settings_sliders" />
         </LinearLayout>
 
         <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
@@ -206,7 +191,7 @@
                         android:textSize="13sp"
                         android:visibility="gone" />
 
-                    <!-- Optional APK update glass banner with inline download progress -->
+                    <!-- Optional APK update glass banner (opens system browser to download) -->
                     <LinearLayout
                         android:id="@+id/updateBanner"
                         android:layout_width="match_parent"
@@ -224,23 +209,6 @@
                             android:textSize="14sp"
                             android:textStyle="bold" />
 
-                        <ProgressBar
-                            android:id="@+id/updateProgressBar"
-                            style="?android:attr/progressBarStyleHorizontal"
-                            android:layout_width="match_parent"
-                            android:layout_height="6dp"
-                            android:layout_marginTop="10dp"
-                            android:max="100"
-                            android:visibility="gone" />
-
-                        <TextView
-                            android:id="@+id/updateProgressText"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:textSize="12sp"
-                            android:visibility="gone" />
-
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
@@ -254,7 +222,7 @@
                                 android:layout_height="38dp"
                                 android:minWidth="0dp"
                                 android:paddingHorizontal="18dp"
-                                android:text="立即更新"
+                                android:text="前往下载"
                                 android:textSize="13sp"
                                 android:textStyle="bold" />
 

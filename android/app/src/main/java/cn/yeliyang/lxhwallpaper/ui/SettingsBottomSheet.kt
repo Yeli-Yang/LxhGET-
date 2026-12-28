@@ -36,8 +36,12 @@ class SettingsBottomSheet : BottomSheetDialogFragment() {
     ) { granted ->
         if (!granted && isAdded) {
             val ctx = requireContext()
-            runCatching { startActivity(KeepAliveHelper.createNotificationSettingsIntent(ctx)) }
-                .onFailure { runCatching { startActivity(KeepAliveHelper.createAppDetailsIntent(ctx)) } }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+            ) {
+                runCatching { startActivity(KeepAliveHelper.createNotificationSettingsIntent(ctx)) }
+                    .onFailure { runCatching { startActivity(KeepAliveHelper.createAppDetailsIntent(ctx)) } }
+            }
         }
         refreshKeepAliveStatus()
     }
@@ -56,6 +60,7 @@ class SettingsBottomSheet : BottomSheetDialogFragment() {
         val ctx = requireContext()
         val app = ctx.applicationContext as LxhApp
         val profile = KeepAliveHelper.currentProfile()
+        val isSolar = BuildConfig.CADENCE == "solar_terms"
         val palette = (activity as? MainActivity)?.currentPalette()
             ?: ThemeEngine.buildPalette(
                 ThemeEngine.DEFAULT_SEED,
@@ -72,6 +77,7 @@ class SettingsBottomSheet : BottomSheetDialogFragment() {
         binding.cardKeepAliveGroup.background = LiquidGlassViewHelper.buildInnerGlassCard(ctx, palette, cornerRadiusDp = 18f)
         binding.cardAboutGroup.background = LiquidGlassViewHelper.buildInnerGlassCard(ctx, palette, cornerRadiusDp = 18f)
 
+        binding.swSettingsAuto.text = if (isSolar) "节气自动换壁纸" else "自动换壁纸"
         binding.tvTargetLabel.setTextColor(palette.inkSoft)
         LiquidGlassViewHelper.styleSwitch(binding.swSettingsAuto, palette)
         LiquidGlassViewHelper.styleSwitch(binding.swUseOriginal, palette)
@@ -93,55 +99,56 @@ class SettingsBottomSheet : BottomSheetDialogFragment() {
         binding.tvAbout.setTextColor(palette.inkSoft)
         binding.btnSettingsSite.applyLiquidStyle(palette, accent = false)
 
-        lifecycleScope.launch {
+        viewLifecycleOwner.lifecycleScope.launch {
             val s = app.prefs.current()
-            binding.swSettingsAuto.isChecked = s.autoUpdate
-            binding.swUseOriginal.isChecked = s.useOriginal
-            binding.swWifiOnly.isChecked = s.wifiOnly
-            binding.swExcludeFromRecents.isChecked = s.excludeFromRecents
+            val b = _binding ?: return@launch
+            b.swSettingsAuto.isChecked = s.autoUpdate
+            b.swUseOriginal.isChecked = s.useOriginal
+            b.swWifiOnly.isChecked = s.wifiOnly
+            b.swExcludeFromRecents.isChecked = s.excludeFromRecents
             when (s.target ?: WallpaperTarget.BOTH) {
-                WallpaperTarget.BOTH -> binding.rbSettingsBoth.isChecked = true
-                WallpaperTarget.LOCK -> binding.rbSettingsLock.isChecked = true
-                WallpaperTarget.HOME -> binding.rbSettingsHome.isChecked = true
+                WallpaperTarget.BOTH -> b.rbSettingsBoth.isChecked = true
+                WallpaperTarget.LOCK -> b.rbSettingsLock.isChecked = true
+                WallpaperTarget.HOME -> b.rbSettingsHome.isChecked = true
             }
 
-            binding.swSettingsAuto.setOnCheckedChangeListener { _, checked ->
-                lifecycleScope.launch {
+            b.swSettingsAuto.setOnCheckedChangeListener { _, checked ->
+                app.applicationScope.launch {
                     app.prefs.setAutoUpdate(checked)
                     if (!checked) {
                         app.syncTrigger.cancelAll()
                     }
-                    (activity as? Listener)?.onSettingsChanged()
+                    if (isAdded) (activity as? Listener)?.onSettingsChanged()
                 }
             }
 
-            binding.rgSettingsTarget.setOnCheckedChangeListener { _, checkedId ->
+            b.rgSettingsTarget.setOnCheckedChangeListener { _, checkedId ->
                 val target = when (checkedId) {
-                    binding.rbSettingsLock.id -> WallpaperTarget.LOCK
-                    binding.rbSettingsHome.id -> WallpaperTarget.HOME
+                    b.rbSettingsLock.id -> WallpaperTarget.LOCK
+                    b.rbSettingsHome.id -> WallpaperTarget.HOME
                     else -> WallpaperTarget.BOTH
                 }
-                lifecycleScope.launch {
+                app.applicationScope.launch {
                     app.prefs.setTarget(target)
-                    (activity as? Listener)?.onSettingsChanged()
+                    if (isAdded) (activity as? Listener)?.onSettingsChanged()
                 }
             }
 
-            binding.swUseOriginal.setOnCheckedChangeListener { _, checked ->
-                lifecycleScope.launch { app.prefs.setUseOriginal(checked) }
+            b.swUseOriginal.setOnCheckedChangeListener { _, checked ->
+                app.applicationScope.launch { app.prefs.setUseOriginal(checked) }
             }
 
-            binding.swWifiOnly.setOnCheckedChangeListener { _, checked ->
-                lifecycleScope.launch {
+            b.swWifiOnly.setOnCheckedChangeListener { _, checked ->
+                app.applicationScope.launch {
                     app.prefs.setWifiOnly(checked)
-                    (activity as? Listener)?.onSettingsChanged()
+                    if (isAdded) (activity as? Listener)?.onSettingsChanged()
                 }
             }
 
-            binding.swExcludeFromRecents.setOnCheckedChangeListener { _, checked ->
-                lifecycleScope.launch {
+            b.swExcludeFromRecents.setOnCheckedChangeListener { _, checked ->
+                app.applicationScope.launch {
                     app.prefs.setExcludeFromRecents(checked)
-                    (activity as? Listener)?.onExcludeFromRecentsChanged(checked)
+                    if (isAdded) (activity as? Listener)?.onExcludeFromRecentsChanged(checked)
                 }
             }
         }
@@ -174,7 +181,7 @@ class SettingsBottomSheet : BottomSheetDialogFragment() {
             (binding.btnSettingsAutostart.layoutParams as? ViewGroup.MarginLayoutParams)?.marginStart = 0
         }
         binding.btnSettingsAutostart.setOnClickListener {
-            lifecycleScope.launch { app.prefs.markOemAutostartVisited() }
+            app.applicationScope.launch { app.prefs.markOemAutostartVisited() }
             KeepAliveHelper.launchOemAutostartSettings(ctx)
         }
 
@@ -207,7 +214,8 @@ class SettingsBottomSheet : BottomSheetDialogFragment() {
     }
 
     private fun refreshKeepAliveStatus() {
-        if (_binding == null || !isAdded) return
+        val b = _binding ?: return
+        if (!isAdded) return
         val ctx = requireContext()
         val profile = KeepAliveHelper.currentProfile()
         val notifOk = KeepAliveHelper.isNotificationsGranted(ctx)
@@ -224,7 +232,7 @@ class SettingsBottomSheet : BottomSheetDialogFragment() {
         if (profile.requiresOemAutostartStep) {
             parts.add("${profile.vendorLabel}：${profile.guidanceText}")
         }
-        binding.tvKeepAliveStatus.text = parts.joinToString("\n")
+        b.tvKeepAliveStatus.text = parts.joinToString("\n")
     }
 
     override fun onDestroyView() {

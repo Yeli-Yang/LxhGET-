@@ -16,9 +16,12 @@ val configFile = rootProject.file("../config/project.config.json")
 @Suppress("UNCHECKED_CAST")
 val projectCfg = JsonSlurper().parseText(configFile.readText(Charsets.UTF_8)) as Map<String, Any?>
 
+val cfgProjectId = (projectCfg["project_id"] as? String) ?: "lxh-solar-terms"
 val cfgAppId = (projectCfg["android_application_id"] as? String) ?: "cn.yeliyang.lxhwallpaper"
-val cfgDisplayName = (projectCfg["display_name"] as? String) ?: "节气壁纸"
-val cfgShortName = (projectCfg["short_name"] as? String) ?: "节气壁纸"
+val cfgDisplayName = (projectCfg["display_name"] as? String) ?: "嘿·节气"
+val cfgShortName = (projectCfg["short_name"] as? String) ?: cfgDisplayName
+val cfgTagline = (projectCfg["tagline"] as? String) ?: ""
+val cfgCadence = (projectCfg["cadence"] as? String) ?: "solar_terms"
 val cfgSiteUrl = ((projectCfg["site_url"] as? String) ?: "https://lxh.yeliyang.cn").trimEnd('/')
 val cfgGithubUrl = (projectCfg["github_repo_url"] as? String) ?: ""
 val cfgCopyright = (projectCfg["copyright_notice"] as? String) ?: ""
@@ -38,8 +41,12 @@ android {
         resValue("string", "app_name", cfgDisplayName)
         resValue("string", "app_short_name", cfgShortName)
 
+        buildConfigField("String", "PROJECT_ID", "\"${escapeForBuildConfig(cfgProjectId)}\"")
         buildConfigField("String", "SITE_URL", "\"${escapeForBuildConfig(cfgSiteUrl)}\"")
         buildConfigField("String", "DISPLAY_NAME", "\"${escapeForBuildConfig(cfgDisplayName)}\"")
+        buildConfigField("String", "SHORT_NAME", "\"${escapeForBuildConfig(cfgShortName)}\"")
+        buildConfigField("String", "TAGLINE", "\"${escapeForBuildConfig(cfgTagline)}\"")
+        buildConfigField("String", "CADENCE", "\"${escapeForBuildConfig(cfgCadence)}\"")
         buildConfigField("String", "GITHUB_REPO_URL", "\"${escapeForBuildConfig(cfgGithubUrl)}\"")
         buildConfigField("String", "COPYRIGHT_NOTICE", "\"${escapeForBuildConfig(cfgCopyright)}\"")
         buildConfigField("String", "SIGNING_CERT_SHA256", "\"${escapeForBuildConfig(cfgSigningFp)}\"")
@@ -87,7 +94,7 @@ android {
     lint {
         abortOnError = true
         warningsAsErrors = false
-        checkReleaseBuilds = false
+        checkReleaseBuilds = true
     }
 }
 

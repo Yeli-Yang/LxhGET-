@@ -24,3 +24,12 @@ declare const __PROJECT_CONFIG__: ProjectConfig;
 export function getProjectConfig(): ProjectConfig {
   return __PROJECT_CONFIG__;
 }
+
+export function getStorageKey(suffix: string, projectId?: string): string {
+  const id =
+    projectId?.trim() ||
+    (typeof __PROJECT_CONFIG__ !== 'undefined' && __PROJECT_CONFIG__?.project_id
+      ? __PROJECT_CONFIG__.project_id
+      : 'lxh-solar-terms');
+  return `${id}_${suffix}`;
+}

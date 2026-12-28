@@ -1,5 +1,7 @@
 # LxhGET- 设计文档 v2
 
+> Status: Historical Spec (Superseded by v1.2.0)
+
 > 免费、无广告、开源的《罗小黑战记》节气壁纸工具；Fork 后改一个配置文件即可追更任意画师 / IP。
 > 分工：本工程交付网站、Android 客户端与确定性 CLI；**Hermes Agent** 负责确认官方新图、标注主体框、验收质检图、发布上线。
 

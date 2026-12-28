@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  fetchManifest,
   formatBytes,
+  getFriendlyApkFilename,
+  getManifestCacheKey,
   manifestFingerprint,
   parseManifest,
   parseYearArchive,
@@ -125,4 +128,43 @@ describe('manifest parsing and sanitization', () => {
       }),
     ).toThrow();
   });
+
+  it('derives friendly APK download filenames by stripping content hash suffixes', () => {
+    expect(getFriendlyApkFilename('/downloads/app/lxh-wallpaper-v1.2.0.a1b2c3d4.apk')).toBe(
+      'lxh-wallpaper-v1.2.0.apk',
+    );
+    expect(getFriendlyApkFilename('/downloads/app/lxh-wallpaper-v1.2.0.ABCDEF01.apk?t=1')).toBe(
+      'lxh-wallpaper-v1.2.0.apk',
+    );
+    expect(getFriendlyApkFilename('/downloads/app/lxh-wallpaper-v1.2.0.apk')).toBe(
+      'lxh-wallpaper-v1.2.0.apk',
+    );
+  });
+
+  it('namespaces manifest localStorage cache key by project_id', () => {
+    expect(getManifestCacheKey('lxh-solar-terms')).toBe('lxh-solar-terms_manifest_cache_v1');
+    expect(getManifestCacheKey('my-art-fork')).toBe('my-art-fork_manifest_cache_v1');
+  });
+
+  it('fetches /v1/manifest.json without redundant Accept header so link preload matches', async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: (k: string) => (k.toLowerCase() === 'content-type' ? 'application/json' : null) },
+      json: async () => VALID_MANIFEST,
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const parsed = await fetchManifest('lxh-solar-terms');
+      expect(parsed.latest_issue_id).toBe('2026-12-22-dongzhi');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledWith('/v1/manifest.json');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });

@@ -26,6 +26,11 @@ export function openArtworkViewer(
 ): void {
   closeArtworkViewer();
 
+  const triggerEl =
+    document.activeElement &&
+    typeof (document.activeElement as HTMLElement).focus === 'function'
+      ? (document.activeElement as HTMLElement)
+      : null;
   const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const sourceRect = sourceImgEl?.getBoundingClientRect() ?? null;
 
@@ -157,6 +162,12 @@ export function openArtworkViewer(
     img.style.borderRadius = '18px';
   });
 
+  function restoreFocus(): void {
+    if (triggerEl && triggerEl.isConnected && typeof triggerEl.focus === 'function') {
+      triggerEl.focus();
+    }
+  }
+
   function destroyImmediately(): void {
     if (closing) return;
     closing = true;
@@ -164,6 +175,7 @@ export function openArtworkViewer(
     window.removeEventListener('keydown', onKeyDown);
     overlay.remove();
     document.body.classList.remove('modal-open');
+    restoreFocus();
   }
 
   activeViewerCleanup = destroyImmediately;
@@ -179,6 +191,7 @@ export function openArtworkViewer(
     const targetRect = img.getBoundingClientRect();
 
     overlay.classList.remove('is-open');
+    restoreFocus();
     if (liveSourceRect && targetRect.width > 0 && targetRect.height > 0 && !prefersReduced) {
       const dx =
         liveSourceRect.left + liveSourceRect.width / 2 - (targetRect.left + targetRect.width / 2);
@@ -202,7 +215,34 @@ export function openArtworkViewer(
   }
 
   function onKeyDown(ev: KeyboardEvent): void {
-    if (ev.key === 'Escape') close();
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      close();
+      return;
+    }
+    if (ev.key === 'Tab') {
+      const focusables = Array.from(
+        overlay.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+      if (focusables.length === 0) {
+        ev.preventDefault();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (ev.shiftKey) {
+        if (active === first || !overlay.contains(active)) {
+          ev.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !overlay.contains(active)) {
+        ev.preventDefault();
+        first.focus();
+      }
+    }
   }
 
   backdrop.addEventListener('click', close);

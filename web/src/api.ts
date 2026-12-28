@@ -1,3 +1,5 @@
+import { getStorageKey } from './config';
+
 export interface ImageVariant {
   url: string;
   w: number;
@@ -81,8 +83,18 @@ export interface Manifest {
   issues: IssueItem[];
 }
 
-const MANIFEST_CACHE_KEY = 'lxh_manifest_cache_v1';
 const yearArchiveMemoryCache = new Map<string, YearArchive>();
+
+export function getManifestCacheKey(projectId?: string): string {
+  return getStorageKey('manifest_cache_v1', projectId);
+}
+
+export function getFriendlyApkFilename(apkUrl: string): string {
+  const cleanUrl = apkUrl.split(/[?#]/, 1)[0];
+  const basename = cleanUrl.slice(cleanUrl.lastIndexOf('/') + 1);
+  if (!basename) return '';
+  return basename.replace(/\.[0-9a-f]{8}(?=\.apk$)/i, '');
+}
 
 export function safeExternalUrl(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
@@ -294,15 +306,16 @@ export function manifestFingerprint(m: Manifest): string {
   return `${m.generated_at}|${m.latest_issue_id ?? ''}|${m.issues.length}|${yearsSig}|${relSig}|${m.notice ?? ''}`;
 }
 
-export function loadCachedManifest(): Manifest | null {
+export function loadCachedManifest(projectId?: string): Manifest | null {
+  const cacheKey = getManifestCacheKey(projectId);
   try {
     if (typeof window === 'undefined' || !window.localStorage) return null;
-    const raw = window.localStorage.getItem(MANIFEST_CACHE_KEY);
+    const raw = window.localStorage.getItem(cacheKey);
     if (!raw) return null;
     return parseManifest(JSON.parse(raw));
   } catch {
     try {
-      window.localStorage.removeItem(MANIFEST_CACHE_KEY);
+      window.localStorage.removeItem(cacheKey);
     } catch {
       // ignore
     }
@@ -310,19 +323,18 @@ export function loadCachedManifest(): Manifest | null {
   }
 }
 
-export function saveCachedManifest(rawObj: unknown): void {
+export function saveCachedManifest(rawObj: unknown, projectId?: string): void {
+  const cacheKey = getManifestCacheKey(projectId);
   try {
     if (typeof window === 'undefined' || !window.localStorage) return;
-    window.localStorage.setItem(MANIFEST_CACHE_KEY, JSON.stringify(rawObj));
+    window.localStorage.setItem(cacheKey, JSON.stringify(rawObj));
   } catch {
     // ignore storage quota/private mode errors
   }
 }
 
-export async function fetchManifest(): Promise<Manifest> {
-  const resp = await fetch('/v1/manifest.json', {
-    headers: { Accept: 'application/json' },
-  });
+export async function fetchManifest(projectId?: string): Promise<Manifest> {
+  const resp = await fetch('/v1/manifest.json');
   const contentType = resp.headers.get('content-type') ?? '';
   if (!resp.ok) {
     throw new Error(`加载清单失败（HTTP ${resp.status}）`);
@@ -332,7 +344,7 @@ export async function fetchManifest(): Promise<Manifest> {
   }
   const data: unknown = await resp.json();
   const parsed = parseManifest(data);
-  saveCachedManifest(data);
+  saveCachedManifest(data, projectId);
   return parsed;
 }
 

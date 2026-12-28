@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 import shutil
 from typing import Any
-from PIL import Image
+from PIL import Image, ImageOps
 
 from lxh_tool.crop import SubjectBox
 from lxh_tool.schedule import get_solar_term_by_key
@@ -17,6 +17,7 @@ from lxh_tool.schedule import get_solar_term_by_key
 ISSUE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,63}$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 ALLOWED_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+MAX_ORIG_BYTES = 25 * 1024 * 1024  # 25 MiB Cloudflare Workers Static Assets ceiling
 
 
 class ConflictError(Exception):
@@ -68,11 +69,18 @@ def register_issue(
     if ext not in ALLOWED_EXTS:
         raise ValueError(f"Unsupported image extension {ext!r}; allowed: {sorted(ALLOWED_EXTS)}")
 
-    # Verify image decodes cleanly
+    file_size = input_path.stat().st_size
+    if file_size > MAX_ORIG_BYTES:
+        raise ValueError(
+            f"Input image exceeds 25 MiB limit ({file_size} bytes > {MAX_ORIG_BYTES} bytes): {input_path}"
+        )
+
+    # Verify image decodes cleanly and inspect EXIF-oriented dimensions
     with Image.open(input_path) as im:
         im.verify()
     with Image.open(input_path) as im:
-        orig_w, orig_h = im.size
+        transposed = ImageOps.exif_transpose(im)
+        orig_w, orig_h = transposed.size
 
     new_sha = sha256_file(input_path)
     issues_root = private_dir / "issues"
@@ -104,13 +112,14 @@ def register_issue(
     dest_orig = issue_dir / orig_filename
     same_file = dest_orig.exists() and input_path.resolve() == dest_orig.resolve()
 
-    # Remove only OTHER orig.* files (e.g., different extension) so revising in place never deletes input
-    for old_orig in issue_dir.glob("orig.*"):
-        if old_orig.resolve() != input_path.resolve():
-            old_orig.unlink()
-
     if not same_file:
-        shutil.copy2(input_path, dest_orig)
+        tmp_orig = issue_dir / f".{orig_filename}.tmp"
+        try:
+            shutil.copy2(input_path, tmp_orig)
+            tmp_orig.replace(dest_orig)
+        except Exception:
+            tmp_orig.unlink(missing_ok=True)
+            raise
 
     tags: dict[str, str] = {}
     if term_key:
@@ -135,7 +144,18 @@ def register_issue(
         "orig_sha256": new_sha,
         "removed": False,
     }
-    meta_file.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp_meta = issue_dir / ".issue.json.tmp"
+    try:
+        tmp_meta.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        tmp_meta.replace(meta_file)
+    except Exception:
+        tmp_meta.unlink(missing_ok=True)
+        raise
+
+    # Clean up old orig.* files with different extensions ONLY after new image & metadata are safely committed
+    for old_orig in issue_dir.glob("orig.*"):
+        if old_orig.resolve() != dest_orig.resolve():
+            old_orig.unlink(missing_ok=True)
 
     return {
         "id": issue_id,
@@ -148,10 +168,18 @@ def register_issue(
 
 
 def remove_issue(issue_id: str, private_dir: Path) -> dict[str, Any]:
+    if not ISSUE_ID_RE.match(issue_id):
+        raise ValueError(f"Invalid issue id {issue_id!r}; expected ^[a-z0-9][a-z0-9-]{{2,63}}$")
     meta_file = private_dir / "issues" / issue_id / "issue.json"
     if not meta_file.exists():
         raise FileNotFoundError(f"Issue not found: {issue_id}")
     meta = json.loads(meta_file.read_text(encoding="utf-8"))
     meta["removed"] = True
-    meta_file.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp_meta = meta_file.parent / ".issue.json.tmp"
+    try:
+        tmp_meta.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        tmp_meta.replace(meta_file)
+    except Exception:
+        tmp_meta.unlink(missing_ok=True)
+        raise
     return {"id": issue_id, "removed": True, "meta_path": str(meta_file.resolve())}

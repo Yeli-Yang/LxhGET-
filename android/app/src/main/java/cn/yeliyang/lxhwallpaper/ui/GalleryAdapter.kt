@@ -1,6 +1,5 @@
 package cn.yeliyang.lxhwallpaper.ui
 
-import android.annotation.SuppressLint
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -14,8 +13,9 @@ import cn.yeliyang.lxhwallpaper.domain.AppPalette
 import coil.load
 
 /**
- * Clean 2-column vertical Photo Library ("节气图库") adapter styled with
- * frosted rounded glass frames matching the Web's artwork-adaptive palette.
+ * Clean 2-column vertical Photo Library adapter styled with frosted rounded glass frames
+ * matching the Web's artwork-adaptive palette. Uses payload-based style updates so theme
+ * toggles never reload Coil thumbnails or cause image flicker.
  */
 class GalleryAdapter(
     private var palette: AppPalette,
@@ -24,13 +24,12 @@ class GalleryAdapter(
 
     private var latestIssueId: String? = null
 
-    @SuppressLint("NotifyDataSetChanged")
     fun updateStyle(newPalette: AppPalette, latestId: String?) {
         val changed = newPalette != palette || latestId != latestIssueId
         palette = newPalette
         latestIssueId = latestId
-        if (changed) {
-            notifyDataSetChanged()
+        if (changed && itemCount > 0) {
+            notifyItemRangeChanged(0, itemCount, PAYLOAD_STYLE)
         }
     }
 
@@ -46,12 +45,21 @@ class GalleryAdapter(
         holder.bind(item, palette, item.id == latestIssueId)
     }
 
+    override fun onBindViewHolder(holder: ViewHolder, position: Int, payloads: MutableList<Any>) {
+        if (payloads.contains(PAYLOAD_STYLE)) {
+            val item = getItem(position)
+            holder.bindStyleOnly(palette, item.id == latestIssueId)
+        } else {
+            super.onBindViewHolder(holder, position, payloads)
+        }
+    }
+
     class ViewHolder(
         private val binding: ItemGalleryIssueBinding,
         private val onClick: (IssueItem) -> Unit,
     ) : RecyclerView.ViewHolder(binding.root) {
 
-        fun bind(item: IssueItem, palette: AppPalette, isLatest: Boolean) {
+        fun bindStyleOnly(palette: AppPalette, isLatest: Boolean) {
             val ctx = binding.root.context
             binding.itemCard.background = LiquidGlassViewHelper.buildGlassSurface(
                 ctx,
@@ -59,9 +67,7 @@ class GalleryAdapter(
                 cornerRadiusDp = 20f,
             )
             binding.itemThumb.setBackgroundColor(palette.bg)
-            binding.itemTitle.text = item.title
             binding.itemTitle.setTextColor(palette.ink)
-            binding.itemDate.text = item.date
             binding.itemDate.setTextColor(palette.inkFaint)
 
             if (isLatest) {
@@ -75,6 +81,17 @@ class GalleryAdapter(
             } else {
                 binding.itemLatestTag.visibility = View.GONE
             }
+        }
+
+        fun bind(item: IssueItem, palette: AppPalette, isLatest: Boolean) {
+            bindStyleOnly(palette, isLatest)
+            binding.itemTitle.text = item.title
+            binding.itemDate.text = item.date
+            binding.itemThumb.contentDescription = if (BuildConfig.CADENCE == "solar_terms") {
+                "${item.title} 节气图缩略图"
+            } else {
+                "${item.title} 作品缩略图"
+            }
 
             val thumbUrl = "${BuildConfig.SITE_URL.trimEnd('/')}${item.thumb.url}"
             binding.itemThumb.load(thumbUrl) {
@@ -85,6 +102,8 @@ class GalleryAdapter(
     }
 
     companion object {
+        private const val PAYLOAD_STYLE = "payload_style"
+
         private val DIFF = object : DiffUtil.ItemCallback<IssueItem>() {
             override fun areItemsTheSame(oldItem: IssueItem, newItem: IssueItem): Boolean =
                 oldItem.id == newItem.id

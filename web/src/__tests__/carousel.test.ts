@@ -404,4 +404,121 @@ describe('circular coverflow carousel math', () => {
 
     handle.destroy();
   });
+
+  it('reads stage dimensions once per frame, skips redundant card sizing when unchanged, and respects cadence=none alt copy', () => {
+    const pendingRafs: Array<(ts: number) => void> = [];
+    Object.defineProperty(globalThis, 'window', {
+      value: {
+        matchMedia: () => ({ matches: false }),
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      },
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, 'document', {
+      value: {
+        createElement: (tag: string) => makeFakeElement(tag),
+      },
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, 'ResizeObserver', {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, 'requestAnimationFrame', {
+      value: (cb: (ts: number) => void) => {
+        pendingRafs.push(cb);
+        return pendingRafs.length;
+      },
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, 'cancelAnimationFrame', {
+      value: () => {},
+      configurable: true,
+      writable: true,
+    });
+
+    const stage = makeFakeElement('div');
+    let widthReads = 0;
+    let heightReads = 0;
+    Object.defineProperty(stage, 'clientWidth', {
+      get: () => {
+        widthReads++;
+        return 1200;
+      },
+      configurable: true,
+    });
+    Object.defineProperty(stage, 'clientHeight', {
+      get: () => {
+        heightReads++;
+        return 520;
+      },
+      configurable: true,
+    });
+
+    const slots: GallerySlot[] = Array.from({ length: 8 }, (_, idx) => ({
+      key: `art-${idx}`,
+      title: `画作${idx}`,
+      date: `2026-01-0${idx + 1}`,
+      status: 'published',
+      daysUntil: 0,
+      termIndex: null,
+      issue: {
+        id: `art-${idx}`,
+        date: `2026-01-0${idx + 1}`,
+        title: `画作${idx}`,
+        tags: {},
+        rev: 1,
+        published_at: '2026-01-01T00:00:00Z',
+        source_credit: '画师',
+        source_url: null,
+        subject_box: { x: 0.2, y: 0.2, w: 0.6, h: 0.6 },
+        thumb: { url: `/assets/issues/a${idx}/thumb.12345678.webp`, w: 303, h: 640, mime: 'image/webp', size_bytes: 100, sha256: 'a'.repeat(64) },
+        display: { url: `/assets/issues/a${idx}/display.12345678.jpg`, w: 1213, h: 2560, mime: 'image/jpeg', size_bytes: 500, sha256: 'b'.repeat(64) },
+        orig: { url: `/assets/issues/a${idx}/orig.12345678.jpg`, w: 1800, h: 3800, mime: 'image/jpeg', size_bytes: 900, sha256: 'c'.repeat(64) },
+      },
+    }));
+
+    const handle = mountCircularGallery(stage as unknown as HTMLElement, slots, {
+      initialIndex: 3,
+      cadence: 'none',
+      onActiveChange: () => {},
+      onSelectCenter: () => {},
+    });
+
+    // Initial renderFrame reads clientWidth/Height once (+ 1 check for 0x0 post-mount fallback)
+    const cards = stage.children[0].children;
+    const centerCard = cards.find((c) => Number(c.dataset.logicalIndex) === 3)!;
+    expect(centerCard.children[0].alt).toBe('画作3 作品图');
+
+    // Instrument width style writes on an already-bound visible card
+    let centerWidthWrites = 0;
+    let curW = centerCard.style.width;
+    Object.defineProperty(centerCard.style, 'width', {
+      get: () => curW,
+      set: (v: string) => {
+        centerWidthWrites++;
+        curW = v;
+      },
+      configurable: true,
+    });
+
+    widthReads = 0;
+    heightReads = 0;
+    handle.step(1);
+    const frameCb = pendingRafs.shift();
+    expect(frameCb).toBeDefined();
+    frameCb?.(16);
+
+    // Single layout read at top of renderFrame; kept visible card skips applyCardAspectFrame!
+    expect(widthReads).toBe(1);
+    expect(heightReads).toBe(1);
+    expect(centerWidthWrites).toBe(0);
+
+    handle.destroy();
+  });
 });

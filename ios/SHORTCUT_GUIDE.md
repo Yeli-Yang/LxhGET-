@@ -28,19 +28,24 @@
 }
 ```
 
+> **字段说明**：
+> - `sha256` 对应的是 **`display_url`**（高清展示版 JPEG）的 SHA-256 哈希值，并非 `orig_url` 的哈希值。
+> - **空库边界（新 Fork 站点）**：当新站点尚未发布首期作品时，`issue_id`、`date`、`display_url`、`orig_url` 与 `sha256` 均为 `null`（`rev` 为 `0`、`title` 为 `""`），请在快捷指令中先判空再下载，避免报错。
+
 ---
 
 ## 3. 四步手建快捷指令（带防覆盖逻辑）
 
 在 iPhone「快捷指令」App 中新建一条指令，依次添加以下动作：
 
-1. **拉取最新期号与图片地址**
+1. **拉取最新期号与图片地址（含空值保护）**
    - `URL`：`https://lxh.yeliyang.cn/v1/ios/latest.json`
    - `获取 URL 内容`
    - `获取词典值`：键填 `issue_id`，设为变量 `IssueId`
    - `获取词典值`：键填 `rev`，设为变量 `Rev`
-   - `文本`：拼出 `IssueId@Rev`，设为变量 `CurrentTag`
    - `获取词典值`：键填 `display_url`（若偏好完整无损原图则改填 `orig_url`），设为变量 `ImgUrl`
+   - **空值判断**：`如果` `ImgUrl` **没有任何值**（例如新站点尚未发布首期图，返回 `null`）→ `停止此快捷指令`
+   - `文本`：拼出 `IssueId@Rev`，设为变量 `CurrentTag`
 2. **防覆盖校验（不覆盖用户手动换好的壁纸）**
    - `获取文件`：从 iCloud Drive `Shortcuts/lxh_last_tag.txt` 读取（关闭「未找到时报错」）
    - `如果` 读取内容 **是** `CurrentTag` → `停止此快捷指令`

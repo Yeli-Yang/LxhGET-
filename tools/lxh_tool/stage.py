@@ -8,18 +8,23 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import re
 import shutil
 from typing import Any
 import jsonschema
-from PIL import Image
+from PIL import Image, ImageOps
 
 from lxh_tool.palette import extract_palette_from_image
-from lxh_tool.register import sha256_file
+from lxh_tool.register import ISSUE_ID_RE, sha256_file
 from lxh_tool.schedule import CST, compute_next_expected, solar_term_year_for_issue
 
 DISPLAY_MAX_EDGE = 2560
 THUMB_MAX_EDGE = 640
-VARIANT_CACHE_VERSION = 1
+VARIANT_CACHE_VERSION = 2
+
+SAFE_APK_FILENAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]*\.apk$")
+DANGEROUS_OUT_MARKERS = {".git", "issues", "keys", "src"}
+DANGEROUS_OUT_NAMES = {".git", "issues", "keys", "src"}
 
 MIME_BY_EXT = {
     ".jpg": "image/jpeg",
@@ -61,17 +66,75 @@ def _to_rgb_for_jpeg(im: Image.Image) -> Image.Image:
     return im.convert("RGB")
 
 
-def _encode_variant_bytes(im: Image.Image, fmt: str, quality: int) -> tuple[bytes, int, int]:
+def _encode_variant_bytes(
+    im: Image.Image,
+    fmt: str,
+    quality: int,
+    icc_profile: bytes | None = None,
+) -> tuple[bytes, int, int]:
     buf = io.BytesIO()
+    profile = icc_profile if icc_profile is not None else im.info.get("icc_profile")
     if fmt == "JPEG":
         rgb = _to_rgb_for_jpeg(im)
-        rgb.save(buf, format="JPEG", quality=quality, optimize=True, progressive=True)
+        save_kwargs: dict[str, Any] = {
+            "format": "JPEG",
+            "quality": quality,
+            "optimize": True,
+            "progressive": True,
+        }
+        if profile:
+            save_kwargs["icc_profile"] = profile
+        rgb.save(buf, **save_kwargs)
         return buf.getvalue(), rgb.width, rgb.height
     if fmt == "WEBP":
         out_im = im.convert("RGB") if im.mode not in ("RGB", "RGBA") else im
-        out_im.save(buf, format="WEBP", quality=quality, method=6)
+        save_kwargs = {"format": "WEBP", "quality": quality, "method": 6}
+        if profile:
+            save_kwargs["icc_profile"] = profile
+        out_im.save(buf, **save_kwargs)
         return buf.getvalue(), out_im.width, out_im.height
     raise ValueError(f"Unsupported format: {fmt}")
+
+
+def _is_same_or_parent(candidate: Path, target: Path) -> bool:
+    return candidate == target or candidate in target.parents
+
+
+def _validate_out_dist_safe(
+    out_dist: Path,
+    *,
+    private_dir: Path,
+    web_dist: Path,
+    config_path: Path,
+) -> None:
+    resolved_out = out_dist.resolve()
+    if resolved_out == resolved_out.parent:
+        raise ValueError(f"Refusing to clear filesystem root as out_dist: {resolved_out}")
+    if resolved_out.name.lower() in DANGEROUS_OUT_NAMES:
+        raise ValueError(f"Refusing to clear protected directory name as out_dist: {resolved_out}")
+
+    repo_root = Path(__file__).resolve().parents[2]
+    protected_targets = (
+        ("repository root", repo_root),
+        ("private_dir", private_dir.resolve()),
+        ("web_dist", web_dist.resolve()),
+        ("config_path", config_path.resolve()),
+        ("current working directory", Path.cwd().resolve()),
+    )
+    for label, target in protected_targets:
+        if _is_same_or_parent(resolved_out, target):
+            raise ValueError(
+                f"Refusing to clear out_dist ({resolved_out}) because it is or contains {label} ({target})"
+            )
+
+    if resolved_out.exists():
+        if not resolved_out.is_dir():
+            raise ValueError(f"out_dist exists and is not a directory: {resolved_out}")
+        for marker in sorted(DANGEROUS_OUT_MARKERS):
+            if (resolved_out / marker).exists():
+                raise ValueError(
+                    f"Refusing to clear out_dist ({resolved_out}) because it contains protected entry '{marker}'"
+                )
 
 
 def _copy_web_dist(web_dist: Path, out_dist: Path) -> None:
@@ -114,16 +177,24 @@ def _build_or_load_cached_variants(
         except Exception:
             pass
 
-    with Image.open(orig_path) as im:
+    with Image.open(orig_path) as raw_im:
+        icc_profile = raw_im.info.get("icc_profile")
+        im = ImageOps.exif_transpose(raw_im)
+        if not icc_profile:
+            icc_profile = im.info.get("icc_profile")
         orig_w, orig_h = im.size
         palette = extract_palette_from_image(im)
 
         disp_im = _resize_proportional(im, DISPLAY_MAX_EDGE)
-        disp_bytes, disp_w, disp_h = _encode_variant_bytes(disp_im, "JPEG", quality=90)
+        disp_bytes, disp_w, disp_h = _encode_variant_bytes(
+            disp_im, "JPEG", quality=90, icc_profile=icc_profile
+        )
         disp_sha = hashlib.sha256(disp_bytes).hexdigest()
 
         thumb_im = _resize_proportional(im, THUMB_MAX_EDGE)
-        thumb_bytes, thumb_w, thumb_h = _encode_variant_bytes(thumb_im, "WEBP", quality=82)
+        thumb_bytes, thumb_w, thumb_h = _encode_variant_bytes(
+            thumb_im, "WEBP", quality=82, icc_profile=icc_profile
+        )
         thumb_sha = hashlib.sha256(thumb_bytes).hexdigest()
 
     entry_dir.mkdir(parents=True, exist_ok=True)
@@ -168,6 +239,12 @@ def _stage_single_issue(
         raise FileNotFoundError(f"Original image missing for {issue_id}: {orig_path}")
 
     orig_sha = sha256_file(orig_path)
+    expected_orig_sha = meta.get("orig_sha256")
+    if orig_sha != expected_orig_sha:
+        raise ValueError(
+            f"Original image SHA-256 mismatch for {issue_id}: "
+            f"issue.json declares {expected_orig_sha}, disk file has {orig_sha}"
+        )
     orig_size = orig_path.stat().st_size
     orig_ext = orig_path.suffix.lower()
     orig_mime = MIME_BY_EXT[orig_ext]
@@ -239,10 +316,24 @@ def stage_site(
     warnings: list[str] = []
     config = json.loads(config_path.read_text(encoding="utf-8"))
 
+    effective_schema_dir = schema_dir if schema_dir is not None else (Path(__file__).resolve().parents[2] / "schema")
     if schema_dir is not None:
         cfg_schema = json.loads((schema_dir / "project-config.schema.json").read_text(encoding="utf-8"))
         jsonschema.validate(config, cfg_schema)
 
+    issue_schema_path = effective_schema_dir / "issue-meta.schema.json"
+    issue_schema = (
+        json.loads(issue_schema_path.read_text(encoding="utf-8"))
+        if issue_schema_path.exists()
+        else None
+    )
+
+    _validate_out_dist_safe(
+        out_dist,
+        private_dir=private_dir,
+        web_dist=web_dist,
+        config_path=config_path,
+    )
     if out_dist.exists():
         shutil.rmtree(out_dist)
     out_dist.mkdir(parents=True, exist_ok=True)
@@ -255,6 +346,13 @@ def stage_site(
     if issues_root.exists():
         for meta_file in sorted(issues_root.glob("*/issue.json")):
             meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            if issue_schema is not None:
+                jsonschema.validate(meta, issue_schema)
+            if not ISSUE_ID_RE.match(meta["id"]) or meta["id"] != meta_file.parent.name:
+                raise ValueError(
+                    f"Issue id mismatch or invalid id in {meta_file}: "
+                    f"id={meta.get('id')!r}, dir={meta_file.parent.name!r}"
+                )
             if meta.get("removed"):
                 continue
             active_meta.append((meta, meta_file.parent))
@@ -353,18 +451,36 @@ def stage_site(
     release_meta_path = private_dir / "releases" / "release.json"
     if release_meta_path.exists():
         rel = json.loads(release_meta_path.read_text(encoding="utf-8"))
-        apk_filename = rel["apk_filename"]
-        apk_src = private_dir / "releases" / apk_filename
-        if not apk_src.exists():
+        apk_filename = rel.get("apk_filename")
+        if (
+            not isinstance(apk_filename, str)
+            or ".." in apk_filename
+            or "/" in apk_filename
+            or "\\" in apk_filename
+            or not SAFE_APK_FILENAME_RE.match(apk_filename)
+        ):
+            raise ValueError(f"Unsafe apk_filename in release.json: {apk_filename!r}")
+        releases_dir = (private_dir / "releases").resolve()
+        apk_src = (releases_dir / apk_filename).resolve()
+        if apk_src.parent != releases_dir:
+            raise ValueError(f"APK path escapes releases directory: {apk_filename!r}")
+        if not apk_src.exists() or not apk_src.is_file():
             raise FileNotFoundError(f"APK declared in release.json not found: {apk_src}")
+
+        apk_sha = sha256_file(apk_src)
+        hash_suffix = f".{apk_sha[:8]}.apk"
+        if apk_filename.endswith(hash_suffix):
+            staged_apk_name = apk_filename
+        else:
+            staged_apk_name = f"{apk_filename[:-4]}{hash_suffix}"
+
         dl_dir = out_dist / "downloads" / "app"
         dl_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(apk_src, dl_dir / apk_filename)
-        apk_sha = sha256_file(apk_src)
+        shutil.copy2(apk_src, dl_dir / staged_apk_name)
         app_release = {
             "version_code": int(rel["version_code"]),
             "version_name": str(rel["version_name"]),
-            "apk_url": f"/downloads/app/{apk_filename}",
+            "apk_url": f"/downloads/app/{staged_apk_name}",
             "sha256": apk_sha,
             "size_bytes": apk_src.stat().st_size,
             "min_sdk": int(rel.get("min_sdk", 26)),

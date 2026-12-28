@@ -19,14 +19,32 @@ IGNORED_DIRS = {
     ".superpowers",
 }
 
-FORBIDDEN_EXTS = {".jks", ".keystore", ".p12", ".pem", ".key"}
+FORBIDDEN_EXTS = {".jks", ".keystore", ".p12", ".pfx", ".pem", ".key", ".apk"}
 FORBIDDEN_FILENAMES = {
     ".env",
+    ".dev.vars",
     "google-services.json",
     "local.properties",
+    "issue.json",
+    "release.json",
 }
 
-IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".ico", ".avif", ".svg"}
+IMAGE_EXTS = {
+    ".jpg",
+    ".jpeg",
+    ".png",
+    ".webp",
+    ".gif",
+    ".bmp",
+    ".ico",
+    ".avif",
+    ".svg",
+    ".heic",
+    ".heif",
+    ".tiff",
+    ".tif",
+    ".psd",
+}
 
 # Strict allowlist of public repo image paths (SVG icons only; zero raster artwork)
 ALLOWED_IMAGE_PREFIXES = (
@@ -86,8 +104,6 @@ def check_repo_hygiene(repo_root: Path) -> tuple[dict[str, Any], list[str], list
 
     for path in _collect_repo_files(repo_root):
         rel = path.relative_to(repo_root)
-        if any(part in IGNORED_DIRS for part in rel.parts):
-            continue
 
         scanned += 1
         rel_posix = rel.as_posix()
@@ -98,8 +114,13 @@ def check_repo_hygiene(repo_root: Path) -> tuple[dict[str, Any], list[str], list
             errors.append(f"Forbidden QA preview file in public repo: {rel_posix}")
             continue
 
-        if ext_lower in FORBIDDEN_EXTS or name_lower in FORBIDDEN_FILENAMES or name_lower.startswith(".env."):
-            errors.append(f"Forbidden secret/key/env file in public repo: {rel_posix}")
+        if (
+            ext_lower in FORBIDDEN_EXTS
+            or name_lower in FORBIDDEN_FILENAMES
+            or name_lower.startswith(".env.")
+            or name_lower.startswith(".dev.vars")
+        ):
+            errors.append(f"Forbidden secret/key/env/private file in public repo: {rel_posix}")
             continue
 
         if ext_lower in IMAGE_EXTS:

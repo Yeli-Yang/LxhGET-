@@ -8,6 +8,7 @@ export interface SolarTermInfo {
 }
 
 export type GallerySlotStatus = 'published' | 'upcoming' | 'missing';
+export type YearGrouping = 'solar_term_year' | 'calendar_year';
 
 export interface GallerySlot {
   key: string;
@@ -45,6 +46,8 @@ const SOLAR_TERMS_DEF: ReadonlyArray<readonly [string, string, number, number, n
   ['daxue', '大雪', 255, 12, 7],
   ['dongzhi', '冬至', 270, 12, 22],
 ];
+
+const SOLAR_TERM_KEYS = new Set(SOLAR_TERMS_DEF.map(([key]) => key));
 
 const J2000_MS = Date.UTC(2000, 0, 1, 12, 0, 0);
 const MS_PER_DAY = 86_400_000;
@@ -191,6 +194,49 @@ export function getCurrentSolarTermYear(todayIso: string): number {
 }
 
 /**
+ * Returns the active series year for any CST ISO date (YYYY-MM-DD),
+ * respecting either solar-term year (Lichun -> next Dahan) or Gregorian calendar year.
+ */
+export function getActiveYear(todayIso: string, grouping: YearGrouping = 'solar_term_year'): number {
+  if (grouping === 'calendar_year') {
+    return Number(todayIso.slice(0, 4));
+  }
+  return getCurrentSolarTermYear(todayIso);
+}
+
+/**
+ * Classifies an issue into its official solar-term series year or Gregorian calendar year.
+ * Matches tools/lxh_tool/schedule.py solar_term_year_for_issue() 1:1.
+ */
+export function getIssueYear(
+  issue: Pick<IssueItem, 'date' | 'tags'>,
+  grouping: YearGrouping = 'solar_term_year',
+): number {
+  const gregorianYear = Number(issue.date.slice(0, 4));
+  if (!Number.isFinite(gregorianYear)) return 0;
+  if (grouping === 'calendar_year') {
+    return gregorianYear;
+  }
+  const normKey = issue.tags.term_key?.trim().toLowerCase() ?? '';
+  if (normKey === 'xiaohan' || normKey === 'dahan') {
+    return gregorianYear - 1;
+  }
+  if (normKey && SOLAR_TERM_KEYS.has(normKey)) {
+    return gregorianYear;
+  }
+  const lichun = getYearSolarTerms(gregorianYear)[2];
+  return issue.date < lichun.date ? gregorianYear - 1 : gregorianYear;
+}
+
+export function filterIssuesForYear(
+  issues: readonly IssueItem[],
+  year: number,
+  grouping: YearGrouping = 'solar_term_year',
+): IssueItem[] {
+  return issues.filter((issue) => getIssueYear(issue, grouping) === year);
+}
+
+/**
  * Returns the 24 solar terms for an official solar-term series year Y:
  * 1..22 = Lichun(Y) .. Dongzhi(Y), 23..24 = Xiaohan(Y+1), Dahan(Y+1).
  */
@@ -260,63 +306,10 @@ function resolveInitialFocusIndex(
 }
 
 /**
- * Builds the rolling "近一年" 24-slot circular gallery ordered by official solar-term year
- * (Lichun -> next Dahan): always shows a full rolling 12-month showcase.
- */
-export function buildRecentSolarSlots(
-  issues: IssueItem[],
-  todayIso: string,
-  latestIssueId: string | null,
-  preferredTermKey?: string | null,
-): { slots: GallerySlot[]; initialIndex: number } {
-  const activeSeriesYear = getCurrentSolarTermYear(todayIso);
-  const terms = getSolarTermYearTerms(activeSeriesYear);
-  const { byKey, byTitle } = indexIssuesByTerm(issues);
-
-  const slots: GallerySlot[] = terms.map((term) => {
-    const matched = byKey.get(term.key) ?? byTitle.get(term.nameZh) ?? null;
-    if (matched) {
-      return {
-        key: term.key,
-        title: matched.title || term.nameZh,
-        date: matched.date,
-        status: 'published',
-        daysUntil: 0,
-        issue: matched,
-        termIndex: term.index,
-      };
-    }
-    const days = diffDays(todayIso, term.date);
-    if (days > 0) {
-      return {
-        key: term.key,
-        title: term.nameZh,
-        date: term.date,
-        status: 'upcoming',
-        daysUntil: days,
-        issue: null,
-        termIndex: term.index,
-      };
-    }
-    return {
-      key: term.key,
-      title: term.nameZh,
-      date: term.date,
-      status: 'missing',
-      daysUntil: 0,
-      issue: null,
-      termIndex: term.index,
-    };
-  });
-
-  const initialIndex = resolveInitialFocusIndex(slots, preferredTermKey, latestIssueId);
-  return { slots, initialIndex };
-}
-
-/**
- * Builds gallery slots for a specific official solar-term series year:
- * - Current/future solar-term year: full 24 slots (Lichun -> next Dahan) with upcoming countdowns
- * - Past historical solar-term year: published issues ONLY in Lichun -> Dahan order (zero empty placeholders!)
+ * Builds gallery slots for a specific year (solar-term series year or Gregorian calendar year):
+ * - Current/future year: full 24 slots with upcoming countdowns; filters issues to the target year
+ *   so prior-year rolling issues never swallow upcoming countdowns right after Lichun / New Year.
+ * - Past historical year: published issues ONLY in chronological term order (zero empty placeholders).
  */
 export function buildYearSolarSlots(
   seriesYear: number,
@@ -324,12 +317,17 @@ export function buildYearSolarSlots(
   todayIso: string,
   preferredTermKey?: string | null,
   latestIssueId?: string | null,
+  grouping: YearGrouping = 'solar_term_year',
 ): { slots: GallerySlot[]; initialIndex: number } {
-  const currentSeriesYear = getCurrentSolarTermYear(todayIso);
-  const terms = getSolarTermYearTerms(seriesYear);
-  const { byKey, byTitle } = indexIssuesByTerm(issues);
+  const currentYear = getActiveYear(todayIso, grouping);
+  const terms =
+    grouping === 'calendar_year'
+      ? getYearSolarTerms(seriesYear)
+      : getSolarTermYearTerms(seriesYear);
+  const yearIssues = filterIssuesForYear(issues, seriesYear, grouping);
+  const { byKey, byTitle } = indexIssuesByTerm(yearIssues);
 
-  if (seriesYear < currentSeriesYear) {
+  if (seriesYear < currentYear) {
     const usedIds = new Set<string>();
     const slots: GallerySlot[] = [];
 
@@ -350,7 +348,7 @@ export function buildYearSolarSlots(
     }
 
     // Include any historical issues without a standard term_key in chronological order
-    const extras = issues
+    const extras = yearIssues
       .filter((i) => !usedIds.has(i.id))
       .sort((a, b) => a.date.localeCompare(b.date));
     for (const extra of extras) {
@@ -369,7 +367,7 @@ export function buildYearSolarSlots(
     return { slots, initialIndex };
   }
 
-  // Active current solar-term year: full 24 slots with upcoming countdowns
+  // Active current year: full 24 slots with upcoming countdowns
   const slots: GallerySlot[] = terms.map((term) => {
     const matched = byKey.get(term.key) ?? byTitle.get(term.nameZh) ?? null;
     if (matched) {
@@ -407,74 +405,5 @@ export function buildYearSolarSlots(
   });
 
   const initialIndex = resolveInitialFocusIndex(slots, preferredTermKey, latestIssueId, true);
-  return { slots, initialIndex };
-}
-
-/**
- * Legacy Gregorian-year builder retained for direct callers/tests.
- */
-export function buildAnnualSolarSlots(
-  year: number,
-  issues: IssueItem[],
-  todayIso: string,
-  latestIssueId: string | null,
-): { slots: GallerySlot[]; initialIndex: number } {
-  const yearTerms = getYearSolarTerms(year);
-  const nextYearTerms = getYearSolarTerms(year + 1);
-  const { byKey, byTitle } = indexIssuesByTerm(issues);
-
-  const slots: GallerySlot[] = yearTerms.map((term, idx) => {
-    const matched = byKey.get(term.key) ?? byTitle.get(term.nameZh) ?? null;
-    if (matched) {
-      return {
-        key: term.key,
-        title: matched.title || term.nameZh,
-        date: matched.date,
-        status: 'published',
-        daysUntil: 0,
-        issue: matched,
-        termIndex: term.index,
-      };
-    }
-
-    const daysToThisYear = diffDays(todayIso, term.date);
-    if (daysToThisYear > 0) {
-      return {
-        key: term.key,
-        title: term.nameZh,
-        date: term.date,
-        status: 'upcoming',
-        daysUntil: daysToThisYear,
-        issue: null,
-        termIndex: term.index,
-      };
-    }
-
-    const nextTerm = nextYearTerms[idx];
-    const daysToNextYear = diffDays(todayIso, nextTerm.date);
-    if (daysToNextYear > 0 && daysToNextYear <= 35) {
-      return {
-        key: term.key,
-        title: nextTerm.nameZh,
-        date: nextTerm.date,
-        status: 'upcoming',
-        daysUntil: daysToNextYear,
-        issue: null,
-        termIndex: term.index,
-      };
-    }
-
-    return {
-      key: term.key,
-      title: term.nameZh,
-      date: term.date,
-      status: 'missing',
-      daysUntil: 0,
-      issue: null,
-      termIndex: term.index,
-    };
-  });
-
-  const initialIndex = resolveInitialFocusIndex(slots, null, latestIssueId);
   return { slots, initialIndex };
 }

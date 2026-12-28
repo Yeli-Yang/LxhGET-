@@ -5,9 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 
 from lxh_tool.crop import SubjectBox, compute_crop
+from lxh_tool.register import ISSUE_ID_RE
 
 
 @dataclass(frozen=True)
@@ -59,6 +60,9 @@ def generate_qa_preview(
     private_dir: Path,
 ) -> tuple[dict[str, Any], list[str]]:
     """Render a 5-device QA contact sheet into <private_dir>/issues/<issue_id>/qa/qa_sheet.png."""
+    if not ISSUE_ID_RE.match(issue_id):
+        raise ValueError(f"Invalid issue id {issue_id!r}; expected ^[a-z0-9][a-z0-9-]{{2,63}}$")
+
     qa_dir = private_dir / "issues" / issue_id / "qa"
     qa_dir.mkdir(parents=True, exist_ok=True)
     sheet_path = qa_dir / "qa_sheet.png"
@@ -67,7 +71,8 @@ def generate_qa_preview(
     profiles_out: dict[str, Any] = {}
 
     with Image.open(input_path) as src_im:
-        rgb = src_im.convert("RGB")
+        transposed = ImageOps.exif_transpose(src_im)
+        rgb = transposed.convert("RGB")
         src_w, src_h = rgb.size
 
         tile_h = 560

@@ -2,6 +2,7 @@ import {
   ArchiveYearEntry,
   fetchYearArchive,
   getCachedYearArchive,
+  getFriendlyApkFilename,
   Manifest,
   safeExternalUrl,
   YearArchive,
@@ -11,11 +12,13 @@ import { ProjectConfig } from './config';
 import { installLiquidGlassPointerTracking } from './liquidGlass';
 import { buildAndroidSubpage, buildIosSubpage } from './pages';
 import {
-  buildRecentSolarSlots,
   buildYearSolarSlots,
+  filterIssuesForYear,
   formatLunarDateCst,
   GallerySlot,
+  getActiveYear,
   getTodayCstIso,
+  YearGrouping,
 } from './solarTerms';
 import {
   applyTheme,
@@ -25,14 +28,11 @@ import {
   getLocalSunTimes,
   loadSavedSchemeMode,
   PaletteSeed,
-  refreshGeoSilentlyIfGranted,
-  requestCoarseGeoLocation,
-  resolveLocalGeoLocation,
   resolveSchemeForMode,
   saveSchemeMode,
   SchemeMode,
 } from './theme';
-import { detectInAppBrowser } from './ua';
+import { detectInAppBrowser, isIosUserAgent } from './ua';
 import { closeArtworkViewer, openArtworkViewer } from './viewer';
 
 type ParsedRoute =
@@ -88,6 +88,17 @@ function createBrandMarkSvg(): SVGSVGElement {
   path.setAttribute('stroke-linejoin', 'round');
   svg.append(path);
   return svg;
+}
+
+export function createBrandMark(config: Pick<ProjectConfig, 'project_id' | 'short_name' | 'display_name'>): Element {
+  if (config.project_id === 'lxh-solar-terms') {
+    return createBrandMarkSvg();
+  }
+  const source = (config.short_name || config.display_name || '').trim();
+  const initial = Array.from(source)[0] ?? '图';
+  const glyph = el('span', 'brand-glyph', initial);
+  glyph.setAttribute('aria-hidden', 'true');
+  return glyph;
 }
 
 function createChevronSvg(): SVGSVGElement {
@@ -165,13 +176,12 @@ export class AppShell {
   private palette: PaletteSeed = DEFAULT_PALETTE;
   private activeSlotIndex: number | null = null;
   private activeTermKey: string | null = null;
-  private selectedYear: number | null = null; // null = "近一年" rolling view
+  private selectedYear: number | null = null; // null = default active year
   private loadedYearArchive: YearArchive | null = null;
   private loadingYear: number | null = null;
   private yearSwitchError: string | null = null;
   private yearMenuOpen = false;
   private switchRequestId = 0;
-  private geoPromptAttempted = false;
 
   constructor(
     private readonly root: HTMLElement,
@@ -181,7 +191,7 @@ export class AppShell {
     private readonly onRetry: () => void,
     private isLoadingManifest = false,
   ) {
-    this.schemeMode = loadSavedSchemeMode();
+    this.schemeMode = loadSavedSchemeMode(this.config.project_id);
     this.scheme = resolveSchemeForMode(this.schemeMode);
 
     // Pre-apply precomputed palette immediately if cached manifest already has a latest issue
@@ -209,18 +219,56 @@ export class AppShell {
       }
     });
 
-    // Silently refresh exact local coordinates only if user previously granted geolocation
-    refreshGeoSilentlyIfGranted(() => this.refreshAutoScheme());
-
     // Refresh automatic local sunrise/sunset state every minute while tab stays open
     window.setInterval(() => this.refreshAutoScheme(), 60_000);
 
     // Sync initial hash route & render immediately (0ms cached paint or cold skeleton)
     this.syncFromRoute(false);
     this.render();
-    if (this.manifest && this.selectedYear !== null) {
-      void this.ensureYearLoaded(this.selectedYear);
+    if (this.manifest) {
+      const targetYear = this.getEffectiveYear();
+      if (
+        (this.selectedYear !== null && !this.hasCompleteLocalYearIssues(this.selectedYear)) ||
+        (this.selectedYear === null && !this.hasCompleteLocalYearIssues(targetYear))
+      ) {
+        void this.ensureYearLoaded(targetYear);
+      }
     }
+  }
+
+  private isSolarTermsMode(): boolean {
+    return this.config.cadence === 'solar_terms';
+  }
+
+  private getYearGrouping(): YearGrouping {
+    return (
+      this.config.year_grouping ??
+      (this.isSolarTermsMode() ? 'solar_term_year' : 'calendar_year')
+    );
+  }
+
+  private getDefaultHomeYear(todayIso: string = getTodayCstIso()): number {
+    const years = this.manifest?.archive_years ?? [];
+    if (years.length > 0) {
+      return years[0].year;
+    }
+    return getActiveYear(todayIso, this.getYearGrouping());
+  }
+
+  private getEffectiveYear(todayIso: string = getTodayCstIso()): number {
+    return this.selectedYear ?? this.getDefaultHomeYear(todayIso);
+  }
+
+  private hasCompleteLocalYearIssues(year: number): boolean {
+    if (!this.manifest) return false;
+    const entry = this.findArchiveYearEntry(year);
+    if (!entry) return true;
+    const localIssues = filterIssuesForYear(
+      this.manifest.issues,
+      year,
+      this.getYearGrouping(),
+    );
+    return localIssues.length >= entry.count;
   }
 
   private findLatestIssue(m: Manifest | null) {
@@ -241,10 +289,12 @@ export class AppShell {
       }
     }
     this.syncSchemeControl();
-    const lunarEl = this.root.querySelector('.today-lunar');
-    if (lunarEl) {
-      const lunar = formatLunarDateCst();
-      lunarEl.textContent = lunar ? `今日 · ${lunar}` : '';
+    if (this.isSolarTermsMode()) {
+      const lunarEl = this.root.querySelector('.today-lunar');
+      if (lunarEl) {
+        const lunar = formatLunarDateCst();
+        lunarEl.textContent = lunar ? `今日 · ${lunar}` : '';
+      }
     }
   }
 
@@ -266,13 +316,27 @@ export class AppShell {
         this.selectedYear = null;
         this.loadedYearArchive = null;
         this.activeSlotIndex = null;
-      } else {
+      } else if (!this.hasCompleteLocalYearIssues(this.selectedYear)) {
         const cached = getCachedYearArchive(entry.url);
         if (cached) {
           this.loadedYearArchive = cached;
         } else {
           this.render();
           void this.ensureYearLoaded(this.selectedYear);
+          return;
+        }
+      }
+    } else if (this.manifest) {
+      this.activeSlotIndex = null;
+      const defaultYear = this.getDefaultHomeYear();
+      if (!this.hasCompleteLocalYearIssues(defaultYear)) {
+        const entry = this.findArchiveYearEntry(defaultYear);
+        const cached = entry ? getCachedYearArchive(entry.url) : null;
+        if (cached) {
+          this.loadedYearArchive = cached;
+        } else if (entry) {
+          this.render();
+          void this.ensureYearLoaded(defaultYear);
           return;
         }
       }
@@ -300,16 +364,21 @@ export class AppShell {
           this.selectedYear = route.year;
           this.activeSlotIndex = null;
           this.yearSwitchError = null;
-          const cached = getCachedYearArchive(entry.url);
-          if (cached) {
-            this.loadedYearArchive = cached;
+          if (this.hasCompleteLocalYearIssues(route.year)) {
+            this.loadedYearArchive = null;
             this.loadingYear = null;
-          } else if (triggerLoad) {
-            void this.ensureYearLoaded(route.year);
+          } else {
+            const cached = getCachedYearArchive(entry.url);
+            if (cached) {
+              this.loadedYearArchive = cached;
+              this.loadingYear = null;
+            } else if (triggerLoad) {
+              void this.ensureYearLoaded(route.year);
+            }
           }
         }
       } else {
-        // Unknown or unavailable year hash falls back calmly to "近一年"
+        // Unknown or unavailable year hash falls back calmly to default active year
         this.selectedYear = null;
         this.loadedYearArchive = null;
         this.loadingYear = null;
@@ -348,7 +417,12 @@ export class AppShell {
     this.activeTermKey = null;
 
     const route = parseCurrentRoute();
-    if (route.kind === 'home' && this.selectedYear === null && this.carousel) {
+    const defaultYear = this.getDefaultHomeYear();
+    if (
+      route.kind === 'home' &&
+      (this.selectedYear === null || this.selectedYear === defaultYear) &&
+      this.carousel
+    ) {
       const { initialIndex } = this.buildGallerySlots();
       this.carousel.jumpTo(initialIndex, true);
       this.syncYearDropdownUi();
@@ -364,16 +438,16 @@ export class AppShell {
     }
   }
 
-  private selectYearView(year: number | null): void {
+  private selectYearView(year: number): void {
     this.setYearMenuOpen(false);
-    if (year === null) {
+    const defaultYear = this.getDefaultHomeYear();
+    if (year === defaultYear && this.hasCompleteLocalYearIssues(defaultYear)) {
       this.switchRequestId++;
       this.loadingYear = null;
       this.yearSwitchError = null;
       this.selectedYear = null;
       this.loadedYearArchive = null;
       this.activeSlotIndex = null;
-      this.activeTermKey = null;
       if (window.location.hash !== '#/' && window.location.hash !== '') {
         navigateToHash('#/');
       } else {
@@ -392,6 +466,12 @@ export class AppShell {
     }
     this.selectedYear = year;
     this.activeSlotIndex = null;
+    if (this.hasCompleteLocalYearIssues(year)) {
+      this.loadedYearArchive = null;
+      this.loadingYear = null;
+      this.render();
+      return;
+    }
     const cached = getCachedYearArchive(entry.url);
     if (cached) {
       this.loadedYearArchive = cached;
@@ -424,7 +504,9 @@ export class AppShell {
     try {
       const archive = await fetchYearArchive(entry);
       if (reqId !== this.switchRequestId) return; // stale rapid click discarded
-      this.selectedYear = year;
+      if (this.selectedYear !== null || year !== this.getDefaultHomeYear()) {
+        this.selectedYear = year;
+      }
       this.loadedYearArchive = archive;
       this.loadingYear = null;
       this.activeSlotIndex = null;
@@ -457,9 +539,9 @@ export class AppShell {
 
   private formatSelectedYearLabel(): string {
     if (this.loadingYear !== null) return `${this.loadingYear} 年…`;
-    if (this.selectedYear === null) return '近一年';
-    const matched = this.findArchiveYearEntry(this.selectedYear);
-    return matched ? `${matched.label} 年` : `${this.selectedYear} 年`;
+    const year = this.getEffectiveYear();
+    const matched = this.findArchiveYearEntry(year);
+    return matched ? `${matched.label} 年` : `${year} 年`;
   }
 
   private syncYearDropdownUi(): void {
@@ -475,12 +557,12 @@ export class AppShell {
       btn.setAttribute('aria-expanded', String(this.yearMenuOpen));
     }
 
+    const effectiveYear = this.getEffectiveYear();
     const opts = wrap.querySelectorAll<HTMLButtonElement>('.year-option');
     opts.forEach((opt) => {
-      const raw = opt.dataset.year;
-      const yr = raw === 'recent' ? null : Number(raw);
-      const isSelected = yr === this.selectedYear && this.loadingYear === null;
-      const isBusy = yr !== null && yr === this.loadingYear;
+      const yr = Number(opt.dataset.year);
+      const isSelected = yr === effectiveYear && this.loadingYear === null;
+      const isBusy = yr === this.loadingYear;
       opt.classList.toggle('is-active', isSelected || isBusy);
       opt.setAttribute('aria-selected', String(isSelected));
     });
@@ -496,6 +578,8 @@ export class AppShell {
     const years = this.manifest?.archive_years ?? [];
     if (years.length < 2) return null;
 
+    const isSolar = this.isSolarTermsMode();
+    const effectiveYear = this.getEffectiveYear();
     const wrap = el('div', 'year-dropdown');
     wrap.classList.toggle('is-open', this.yearMenuOpen);
 
@@ -504,7 +588,7 @@ export class AppShell {
     trigger.setAttribute('aria-haspopup', 'listbox');
     trigger.setAttribute('aria-expanded', String(this.yearMenuOpen));
     trigger.setAttribute('aria-busy', String(this.loadingYear !== null));
-    trigger.setAttribute('aria-label', '选择节气年份');
+    trigger.setAttribute('aria-label', isSolar ? '选择节气年份' : '选择归档年份');
 
     const labelSpan = el('span', 'year-dropdown-label', this.formatSelectedYearLabel());
     trigger.append(labelSpan, createChevronSvg());
@@ -515,15 +599,15 @@ export class AppShell {
 
     const menu = el('div', 'year-dropdown-menu');
     menu.setAttribute('role', 'listbox');
-    menu.setAttribute('aria-label', '按节气年切换画廊');
+    menu.setAttribute('aria-label', isSolar ? '按节气年切换画廊' : '按年份切换画廊');
     menu.hidden = !this.yearMenuOpen;
 
-    const addOption = (primaryText: string, subText: string, year: number | null) => {
+    const addOption = (primaryText: string, subText: string, year: number) => {
       const opt = el('button', 'year-option');
       opt.type = 'button';
       opt.setAttribute('role', 'option');
-      opt.dataset.year = year === null ? 'recent' : String(year);
-      const isActive = year === this.selectedYear && this.loadingYear === null;
+      opt.dataset.year = String(year);
+      const isActive = year === effectiveYear && this.loadingYear === null;
       opt.classList.toggle('is-active', isActive);
       opt.setAttribute('aria-selected', String(isActive));
 
@@ -535,7 +619,6 @@ export class AppShell {
       menu.append(opt);
     };
 
-    addOption('近一年', '滚动一年', null);
     for (const entry of years) {
       addOption(`${entry.label} 年`, `${entry.count} 期`, entry.year);
     }
@@ -562,17 +645,11 @@ export class AppShell {
   }
 
   private setSchemeMode(mode: SchemeMode): void {
-    const alreadyAuto = this.schemeMode === 'auto' && mode === 'auto';
     this.schemeMode = mode;
-    saveSchemeMode(mode);
+    saveSchemeMode(mode, this.config.project_id);
     this.scheme = resolveSchemeForMode(mode);
     applyTheme(this.palette, this.scheme);
     this.syncSchemeControl();
-
-    if (alreadyAuto && !this.geoPromptAttempted && resolveLocalGeoLocation().source !== 'geolocation') {
-      this.geoPromptAttempted = true;
-      requestCoarseGeoLocation(() => this.refreshAutoScheme());
-    }
   }
 
   private buildSchemeControl(): HTMLElement {
@@ -624,10 +701,8 @@ export class AppShell {
       autoLabel = `自动 · ${loc.label}极昼（日间）`;
     } else if (sun.polarState === 'polar_night') {
       autoLabel = `自动 · ${loc.label}极夜（夜间）`;
-    } else if (loc.source === 'geolocation') {
-      autoLabel = `自动 · ${loc.label}精准日出 ${sun.sunriseText} / 日落 ${sun.sunsetText}`;
     } else {
-      autoLabel = `自动 · ${loc.label}日出 ${sun.sunriseText} / 日落 ${sun.sunsetText}（再点可精确定位）`;
+      autoLabel = `自动 · ${loc.label}日出 ${sun.sunriseText} / 日落 ${sun.sunsetText}`;
     }
 
     const buttons = group.querySelectorAll<HTMLButtonElement>('.scheme-opt');
@@ -666,32 +741,33 @@ export class AppShell {
 
   private buildGallerySlots(): { slots: GallerySlot[]; initialIndex: number } {
     const todayIso = getTodayCstIso();
-    const isSpecificYear =
-      this.selectedYear !== null &&
+    const effectiveYear = this.getEffectiveYear(todayIso);
+    const hasLoadedArchive =
       this.loadedYearArchive !== null &&
-      this.loadedYearArchive.year === this.selectedYear;
+      this.loadedYearArchive.year === effectiveYear;
+    const grouping = hasLoadedArchive
+      ? this.loadedYearArchive!.grouping
+      : this.getYearGrouping();
 
-    const activeIssues = isSpecificYear
+    const yearIssues = hasLoadedArchive
       ? this.loadedYearArchive!.issues
-      : (this.manifest?.issues ?? []);
+      : filterIssuesForYear(this.manifest?.issues ?? [], effectiveYear, grouping);
 
-    if (this.config.cadence === 'solar_terms') {
-      if (isSpecificYear) {
-        return buildYearSolarSlots(
-          this.selectedYear!,
-          activeIssues,
-          todayIso,
-          this.activeTermKey,
-          this.manifest?.latest_issue_id ?? null,
-        );
-      }
-      return buildRecentSolarSlots(
-        activeIssues,
+    if (this.isSolarTermsMode()) {
+      return buildYearSolarSlots(
+        effectiveYear,
+        yearIssues,
         todayIso,
-        this.manifest?.latest_issue_id ?? null,
         this.activeTermKey,
+        this.manifest?.latest_issue_id ?? null,
+        grouping,
       );
     }
+
+    const activeIssues =
+      yearIssues.length > 0 || (this.manifest?.archive_years.length ?? 0) > 0
+        ? yearIssues
+        : (this.manifest?.issues ?? []);
 
     const generic: GallerySlot[] = activeIssues.map((issue) => ({
       key: issue.id,
@@ -734,7 +810,8 @@ export class AppShell {
     this.root.append(ambient);
 
     const inApp = detectInAppBrowser(navigator.userAgent);
-    if (inApp) {
+    const isIos = isIosUserAgent(navigator.userAgent);
+    if (inApp && !isIos) {
       const tip = el('aside', 'inapp-pill');
       tip.append(
         el('span', undefined, `当前在${inApp}内置浏览器中，下载安装包请点右上角「···」选「在浏览器打开」`),
@@ -753,7 +830,7 @@ export class AppShell {
       this.root.append(notice);
     }
 
-    // Minimal clean header: dynamic solar-term emblem + 「嘿·节气」 + lunar date on left;
+    // Minimal clean header: dynamic brand emblem + title (+ lunar date in solar_terms mode) on left;
     // Liquid Glass year dropdown + A/Sun/Moon pill on right.
     const header = el('header', 'top-chrome');
     const brand = el('a', 'brand-link');
@@ -765,16 +842,18 @@ export class AppShell {
     });
 
     const iconWrap = el('span', 'brand-icon-wrap');
-    iconWrap.append(createBrandMarkSvg());
+    iconWrap.append(createBrandMark(this.config));
 
     const brandText = el('span', 'brand-text-stack');
     brandText.append(el('span', 'brand-title', this.config.display_name));
 
-    const todayLunar = formatLunarDateCst();
-    if (todayLunar) {
-      const lunarEl = el('span', 'today-lunar', `今日 · ${todayLunar}`);
-      lunarEl.setAttribute('aria-label', `今日农历${todayLunar}`);
-      brandText.append(lunarEl);
+    if (this.isSolarTermsMode()) {
+      const todayLunar = formatLunarDateCst();
+      if (todayLunar) {
+        const lunarEl = el('span', 'today-lunar', `今日 · ${todayLunar}`);
+        lunarEl.setAttribute('aria-label', `今日农历${todayLunar}`);
+        brandText.append(lunarEl);
+      }
     }
 
     brand.append(iconWrap, brandText);
@@ -805,6 +884,7 @@ export class AppShell {
   }
 
   private renderHome(main: HTMLElement, inApp: string | null): void {
+    const isSolar = this.isSolarTermsMode();
     let pendingCarouselMount: (() => void) | null = null;
 
     if (this.errorMsg) {
@@ -823,7 +903,7 @@ export class AppShell {
       const galleryWrap = el('section', 'gallery-showcase');
       const stage = el('div', 'carousel-stage');
       const skel = el('div', 'gallery-skeleton');
-      skel.setAttribute('aria-label', '正在加载节气画廊');
+      skel.setAttribute('aria-label', isSolar ? '正在加载节气画廊' : '正在加载作品画廊');
       stage.append(skel);
       const caption = el('div', 'active-caption');
       caption.append(
@@ -838,17 +918,23 @@ export class AppShell {
         const panel = el('div', 'empty-center');
         panel.append(
           el('h1', 'active-title', this.config.display_name),
-          el('p', 'active-sub', '首期官方节气图尚未发布，安装下方小工具后即可自动追更。'),
+          el(
+            'p',
+            'active-sub',
+            isSolar
+              ? '首期官方节气图尚未发布，安装下方小工具后即可自动追更。'
+              : '首期官方作品尚未发布，安装下方小工具后即可自动追更。',
+          ),
         );
         main.append(panel);
       } else {
         const startIdx = this.activeSlotIndex ?? initialIndex;
         const galleryWrap = el('section', 'gallery-showcase');
-        galleryWrap.setAttribute('aria-label', '年度节气画廊');
+        galleryWrap.setAttribute('aria-label', isSolar ? '年度节气画廊' : '年度作品画廊');
 
         const stage = el('div', 'carousel-stage');
         stage.setAttribute('role', 'region');
-        stage.setAttribute('aria-label', '左右滑动浏览节气画廊');
+        stage.setAttribute('aria-label', isSolar ? '左右滑动浏览节气画廊' : '左右滑动浏览作品画廊');
 
         const caption = el('div', 'active-caption');
         const titleRow = el('div', 'caption-row');
@@ -857,12 +943,12 @@ export class AppShell {
         if (slots.length > 1) {
           const prevBtn = el('button', 'caption-arrow', '‹');
           prevBtn.type = 'button';
-          prevBtn.setAttribute('aria-label', '上一个节气');
+          prevBtn.setAttribute('aria-label', isSolar ? '上一个节气' : '上一个作品');
           prevBtn.addEventListener('click', () => this.carousel?.step(-1));
 
           const nextBtn = el('button', 'caption-arrow', '›');
           nextBtn.type = 'button';
-          nextBtn.setAttribute('aria-label', '下一个节气');
+          nextBtn.setAttribute('aria-label', isSolar ? '下一个节气' : '下一个作品');
           nextBtn.addEventListener('click', () => this.carousel?.step(1));
 
           titleRow.append(prevBtn, titleEl, nextBtn);
@@ -895,18 +981,23 @@ export class AppShell {
           indexEl.textContent = `${idx + 1} / ${slots.length}`;
           this.applyPaletteFromSlot(slot, imgEl);
           const wash = this.root.querySelector('.ambient-art-wash') as HTMLImageElement | null;
-          if (wash && slot.issue) {
-            const nextSrc = slot.issue.thumb.url;
-            if (wash.getAttribute('src') !== nextSrc) {
-              wash.src = nextSrc;
+          if (wash) {
+            if (slot.issue) {
+              const nextSrc = slot.issue.thumb.url;
+              if (wash.getAttribute('src') !== nextSrc) {
+                wash.src = nextSrc;
+              }
+              wash.classList.add('is-visible');
+            } else {
+              wash.classList.remove('is-visible');
             }
-            wash.classList.add('is-visible');
           }
         };
 
         pendingCarouselMount = () => {
           this.carousel = mountCircularGallery(stage, slots, {
             initialIndex: startIdx,
+            cadence: this.config.cadence,
             onActiveChange: updateCaption,
             onSelectCenter: (issue, imgEl) => openArtworkViewer(issue, imgEl),
           });
@@ -924,7 +1015,7 @@ export class AppShell {
     if (rel && !inApp) {
       const apkBtn = el('a', 'btn-accent dock-btn', '下载 Android 版');
       apkBtn.href = rel.apk_url;
-      apkBtn.download = '';
+      apkBtn.download = getFriendlyApkFilename(rel.apk_url);
       apkBtn.setAttribute('aria-label', '下载 Android 安装包');
       btnRow.append(apkBtn);
     } else {

@@ -53,3 +53,49 @@ def test_hygiene_ignores_gitignored_local_properties_but_blocks_unignored_leaks(
     code_leak, out_leak = run_cli(["check-hygiene", "--repo", str(repo)])
     assert code_leak == 3
     assert any("leak.keystore" in e for e in out_leak["errors"])
+
+
+def test_hygiene_blocks_force_tracked_dist_and_new_secret_or_raw_formats(tmp_path):
+    import subprocess
+
+    repo = tmp_path / "git_repo_strict"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-b", "main"], cwd=repo, check=True, capture_output=True)
+    (repo / ".gitignore").write_text("dist/\nbuild/\n", encoding="utf-8")
+    (repo / "README.md").write_text("# Clean\n", encoding="utf-8")
+    subprocess.run(["git", "add", ".gitignore", "README.md"], cwd=repo, check=True, capture_output=True)
+
+    # Untracked gitignored dist/orig.png is ignored normally
+    (repo / "dist").mkdir()
+    (repo / "dist" / "orig.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    code_ok, out_ok = run_cli(["check-hygiene", "--repo", str(repo)])
+    assert code_ok == 0, out_ok
+
+    # Force-tracked dist/orig.png MUST NOT skip IGNORED_DIRS and MUST fail
+    subprocess.run(["git", "add", "-f", "dist/orig.png"], cwd=repo, check=True, capture_output=True)
+    code_dist, out_dist = run_cli(["check-hygiene", "--repo", str(repo)])
+    assert code_dist == 3
+    assert any("dist/orig.png" in e for e in out_dist["errors"])
+    subprocess.run(["git", "rm", "--cached", "dist/orig.png"], cwd=repo, check=True, capture_output=True)
+
+    # New forbidden secret/private/binary/raw-image filenames and extensions
+    forbidden_samples = [
+        ".dev.vars",
+        ".dev.vars.local",
+        "cert.pfx",
+        "release.apk",
+        "issue.json",
+        "release.json",
+        "photo.heic",
+        "photo.heif",
+        "scan.tiff",
+        "scan.tif",
+        "artwork.psd",
+    ]
+    for fname in forbidden_samples:
+        p = repo / fname
+        p.write_bytes(b"forbidden")
+        code_f, out_f = run_cli(["check-hygiene", "--repo", str(repo)])
+        assert code_f == 3, f"Expected {fname} to fail hygiene: {out_f}"
+        assert any(fname in e for e in out_f["errors"]), f"Missing {fname} in {out_f['errors']}"
+        p.unlink()

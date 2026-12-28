@@ -68,3 +68,37 @@ def test_preview_clean_box_has_no_overlap_on_portrait_phones(tmp_path):
     assert profiles["android_20_9"]["clock_overlap"] is False
     assert profiles["ios_19_5_9"]["clipped"] is False
     assert profiles["ios_19_5_9"]["clock_overlap"] is False
+
+
+def test_preview_rejects_path_traversal_issue_id_and_applies_exif_transpose(tmp_path):
+    private_dir = tmp_path / "private"
+    raw_img = tmp_path / "exif_rot.jpg"
+
+    # Build a 400x800 JPEG tagged with EXIF Orientation=6 (90 deg CW -> visual 800x400)
+    im = Image.new("RGB", (400, 800), (40, 120, 90))
+    exif = Image.Exif()
+    exif[274] = 6  # Orientation = Rotate 90 CW
+    im.save(raw_img, format="JPEG", exif=exif.tobytes())
+
+    # Traversal issue id must fail with exit 2 and never write outside private_dir/issues
+    code_bad, out_bad = run_cli([
+        "preview",
+        "--input", str(raw_img),
+        "--issue", "../../escape",
+        "--box", "0.2,0.2,0.5,0.5",
+        "--private-dir", str(private_dir),
+    ])
+    assert code_bad == 2
+    assert out_bad["ok"] is False
+    assert not (tmp_path / "escape").exists()
+
+    # Valid preview respects EXIF orientation -> reports 800x400
+    code_ok, out_ok = run_cli([
+        "preview",
+        "--input", str(raw_img),
+        "--issue", "2026-12-22-exiftest",
+        "--box", "0.25,0.25,0.5,0.5",
+        "--private-dir", str(private_dir),
+    ])
+    assert code_ok == 0, out_ok
+    assert out_ok["data"]["orig_size"] == [800, 400]

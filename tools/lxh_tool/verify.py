@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 import jsonschema
-from PIL import Image
+from PIL import Image, ImageOps
 
 from lxh_tool.register import sha256_file
 
@@ -15,8 +15,15 @@ WARN_CF_FREE_FILES = 16_000
 MAX_CF_FREE_FILES = 20_000
 
 FORBIDDEN_DIRS = {"qa", "keys", ".cache"}
-FORBIDDEN_EXTS = {".jks", ".keystore", ".p12", ".pem", ".key"}
-FORBIDDEN_NAMES = {".env", "google-services.json", "local.properties", "release.json", "issue.json"}
+FORBIDDEN_EXTS = {".jks", ".keystore", ".p12", ".pfx", ".pem", ".key"}
+FORBIDDEN_NAMES = {
+    ".env",
+    ".dev.vars",
+    "google-services.json",
+    "local.properties",
+    "release.json",
+    "issue.json",
+}
 
 
 def _verify_issue_assets(
@@ -50,7 +57,8 @@ def _verify_issue_assets(
                     f"SHA256 mismatch for {rel_url}: expected {var['sha256']}, got {actual_sha}"
                 )
             try:
-                with Image.open(asset_file) as im:
+                with Image.open(asset_file) as raw_im:
+                    im = ImageOps.exif_transpose(raw_im)
                     w, h = im.size
                     im.load()
                 if (w, h) != (var["w"], var["h"]):
@@ -59,6 +67,50 @@ def _verify_issue_assets(
                     )
             except Exception as exc:
                 errors.append(f"Image decode failed for {rel_url}: {exc}")
+
+
+def _verify_ios_latest_consistency(
+    manifest: dict[str, Any],
+    ios_latest: dict[str, Any],
+    errors: list[str],
+) -> None:
+    site_url = str(manifest.get("site_url", "")).rstrip("/")
+    issues = manifest.get("issues", [])
+    latest = issues[0] if issues else None
+
+    expected_latest_id = latest["id"] if latest else None
+    if manifest.get("latest_issue_id") != expected_latest_id:
+        errors.append(
+            f"manifest.json latest_issue_id mismatch: expected {expected_latest_id!r}, got {manifest.get('latest_issue_id')!r}"
+        )
+
+    if latest is None:
+        expected = {
+            "issue_id": None,
+            "rev": 0,
+            "date": None,
+            "title": "",
+            "display_url": None,
+            "orig_url": None,
+            "sha256": None,
+        }
+    else:
+        expected = {
+            "issue_id": latest["id"],
+            "rev": latest["rev"],
+            "date": latest["date"],
+            "title": latest["title"],
+            "display_url": f"{site_url}{latest['display']['url']}",
+            "orig_url": f"{site_url}{latest['orig']['url']}",
+            "sha256": latest["display"]["sha256"],
+        }
+
+    for field, exp_val in expected.items():
+        actual_val = ios_latest.get(field)
+        if actual_val != exp_val:
+            errors.append(
+                f"v1/ios/latest.json mismatch for '{field}': expected {exp_val!r}, got {actual_val!r}"
+            )
 
 
 def verify_dist(dist_dir: Path, schema_dir: Path) -> tuple[dict[str, Any], list[str], list[str]]:
@@ -70,6 +122,7 @@ def verify_dist(dist_dir: Path, schema_dir: Path) -> tuple[dict[str, Any], list[
         return {}, warnings, [f"dist directory not found: {dist_dir}"]
 
     file_count = 0
+    all_dist_files: list[str] = []
     for path in sorted(dist_dir.rglob("*")):
         if path.is_dir():
             if path.name.lower() in FORBIDDEN_DIRS:
@@ -77,13 +130,19 @@ def verify_dist(dist_dir: Path, schema_dir: Path) -> tuple[dict[str, Any], list[
             continue
         file_count += 1
         rel = path.relative_to(dist_dir).as_posix()
+        all_dist_files.append(rel)
         name_lower = path.name.lower()
 
         if name_lower.startswith("qa_") or "/qa/" in f"/{rel.lower()}/":
             errors.append(f"QA preview file leaked into dist: {rel}")
         if "/.cache/" in f"/{rel.lower()}/":
             errors.append(f"Build cache file leaked into dist: {rel}")
-        if path.suffix.lower() in FORBIDDEN_EXTS or name_lower in FORBIDDEN_NAMES or name_lower.startswith(".env."):
+        if (
+            path.suffix.lower() in FORBIDDEN_EXTS
+            or name_lower in FORBIDDEN_NAMES
+            or name_lower.startswith(".env.")
+            or name_lower.startswith(".dev.vars")
+        ):
             errors.append(f"Sensitive/private file leaked into dist: {rel}")
 
         size = path.stat().st_size
@@ -124,8 +183,11 @@ def verify_dist(dist_dir: Path, schema_dir: Path) -> tuple[dict[str, Any], list[
             jsonschema.validate(ios_latest, ios_schema)
         except jsonschema.ValidationError as exc:
             errors.append(f"v1/ios/latest.json schema validation failed: {exc.message}")
+        _verify_ios_latest_consistency(manifest, ios_latest, errors)
 
     checked_paths: set[str] = set()
+    referenced_year_files: set[str] = set()
+    referenced_apk_files: set[str] = set()
     _verify_issue_assets(manifest.get("issues", []), dist_dir, checked_paths, errors)
 
     # Verify per-year archive JSON files and all referenced historical assets
@@ -136,6 +198,7 @@ def verify_dist(dist_dir: Path, schema_dir: Path) -> tuple[dict[str, Any], list[
     archived_year_count = 0
     for yr_entry in manifest.get("archive_years", []):
         yr_rel = yr_entry["url"].lstrip("/")
+        referenced_year_files.add(yr_rel)
         yr_file = dist_dir / yr_rel
         if not yr_file.exists():
             errors.append(f"Missing staged year archive: {yr_rel}")
@@ -168,6 +231,7 @@ def verify_dist(dist_dir: Path, schema_dir: Path) -> tuple[dict[str, Any], list[
     app_rel = manifest.get("app_release")
     if isinstance(app_rel, dict):
         apk_rel = app_rel["apk_url"].lstrip("/")
+        referenced_apk_files.add(apk_rel)
         apk_file = dist_dir / apk_rel
         if not apk_file.exists():
             errors.append(f"Missing staged APK: {apk_rel}")
@@ -178,6 +242,15 @@ def verify_dist(dist_dir: Path, schema_dir: Path) -> tuple[dict[str, Any], list[
             actual_sha = sha256_file(apk_file)
             if actual_sha != app_rel["sha256"]:
                 errors.append(f"APK SHA256 mismatch for {apk_rel}")
+
+    # Reverse orphan scan across managed staged directories
+    for rel in all_dist_files:
+        if rel.startswith("assets/issues/") and rel not in checked_paths:
+            errors.append(f"Orphan file in dist/assets/issues not referenced by manifest: {rel}")
+        elif rel.startswith("v1/years/") and rel not in referenced_year_files:
+            errors.append(f"Orphan file in dist/v1/years not referenced by manifest.archive_years: {rel}")
+        elif rel.startswith("downloads/app/") and rel not in referenced_apk_files:
+            errors.append(f"Orphan file in dist/downloads/app not referenced by manifest.app_release: {rel}")
 
     return (
         {

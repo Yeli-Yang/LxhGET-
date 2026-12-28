@@ -119,6 +119,69 @@ class ManifestRepositoryTest {
     }
 
     @Test
+    fun rejectsOversizedManifestJsonAboveCeiling() = runTest {
+        val strictRepo = ManifestRepository(
+            client = OkHttpClient.Builder().build(),
+            baseUrl = server.url("/").toString().trimEnd('/'),
+            maxJsonBytes = 512L,
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "application/json; charset=utf-8")
+                .setBody(validJson),
+        )
+        val res = strictRepo.fetchManifest()
+        assertTrue("Expected InvalidPayload for oversized JSON, got $res", res is ManifestFetchResult.InvalidPayload)
+    }
+
+    @Test
+    fun forceNetworkBypassesProductionMaxAge300Cache() = runTest {
+        val cacheDir = java.nio.file.Files.createTempDirectory("okhttp_manifest_maxage").toFile()
+        try {
+            val cachedClient = OkHttpClient.Builder()
+                .cache(okhttp3.Cache(cacheDir, 1024L * 1024L))
+                .build()
+            val cachedRepo = ManifestRepository(
+                client = cachedClient,
+                baseUrl = server.url("/").toString().trimEnd('/'),
+            )
+            val updatedJson = validJson.replace("2026-12-22-dongzhi", "2027-01-05-xiaohan")
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .addHeader("Content-Type", "application/json; charset=utf-8")
+                    .addHeader("Cache-Control", "public, max-age=300")
+                    .setBody(validJson),
+            )
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .addHeader("Content-Type", "application/json; charset=utf-8")
+                    .addHeader("Cache-Control", "public, max-age=300")
+                    .setBody(updatedJson),
+            )
+
+            // First call populates disk cache
+            val first = cachedRepo.fetchManifest(forceNetwork = false)
+            assertEquals("2026-12-22-dongzhi", (first as ManifestFetchResult.Success).manifest.latestIssueId)
+            assertEquals(1, server.requestCount)
+
+            // Non-forced call within 5 min serves from cache
+            val cachedHit = cachedRepo.fetchManifest(forceNetwork = false)
+            assertEquals("2026-12-22-dongzhi", (cachedHit as ManifestFetchResult.Success).manifest.latestIssueId)
+            assertEquals(1, server.requestCount)
+
+            // Manual pull-to-refresh / check-update with forceNetwork=true bypasses max-age=300 cache!
+            val forced = cachedRepo.fetchManifest(forceNetwork = true)
+            assertEquals("2027-01-05-xiaohan", (forced as ManifestFetchResult.Success).manifest.latestIssueId)
+            assertEquals(2, server.requestCount)
+        } finally {
+            cacheDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun cachesManifestWithEtagAndHandles304NotModified() = runTest {
         val cacheDir = java.nio.file.Files.createTempDirectory("okhttp_manifest_cache").toFile()
         try {
@@ -153,6 +216,56 @@ class ManifestRepositoryTest {
             val req2 = server.takeRequest()
             assertEquals(null, req1.getHeader("If-None-Match"))
             assertEquals("\"v1-dongzhi\"", req2.getHeader("If-None-Match"))
+        } finally {
+            cacheDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun yearArchiveDoesNotPoisonOkHttpImmutableCacheOnShaMismatch() = runTest {
+        val cacheDir = java.nio.file.Files.createTempDirectory("okhttp_year_poison").toFile()
+        try {
+            val cachedClient = OkHttpClient.Builder()
+                .cache(okhttp3.Cache(cacheDir, 1024L * 1024L))
+                .build()
+            val cachedRepo = ManifestRepository(
+                client = cachedClient,
+                baseUrl = server.url("/").toString().trimEnd('/'),
+            )
+            val yearBody = """{"schema_version":1,"year":2025,"grouping":"solar_term_year","issues":[]}"""
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(yearBody.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+            val entry = ArchiveYearEntry(
+                year = 2025,
+                label = "2025",
+                count = 1,
+                url = "/v1/years/2025.${digest.take(8)}.json",
+                sha256 = digest,
+            )
+
+            // First response is corrupted proxy payload with 1-year immutable header
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .addHeader("Content-Type", "application/json")
+                    .addHeader("Cache-Control", "public, max-age=31536000, immutable")
+                    .setBody("""{"corrupted":true}"""),
+            )
+            // Second response is valid
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .addHeader("Content-Type", "application/json")
+                    .addHeader("Cache-Control", "public, max-age=31536000, immutable")
+                    .setBody(yearBody),
+            )
+
+            val first = cachedRepo.fetchYearArchive(entry)
+            assertTrue("Expected InvalidPayload on corrupted first fetch, got $first", first is YearArchiveFetchResult.InvalidPayload)
+            val retry = cachedRepo.fetchYearArchive(entry)
+            assertTrue("Retry must hit network instead of poisoned OkHttp cache, got $retry", retry is YearArchiveFetchResult.Success)
+            assertEquals(2, server.requestCount)
         } finally {
             cacheDir.deleteRecursively()
         }

@@ -246,6 +246,14 @@ body.modal-open {
   height: 100%;
 }
 
+.brand-glyph {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+  user-select: none;
+}
+
 .brand-text-stack {
   display: flex;
   flex-direction: column;
@@ -1744,11 +1752,15 @@ body.modal-open {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .gallery-card.is-loading {
+  .gallery-card.is-loading,
+  .gallery-skeleton,
+  .year-dropdown-btn[aria-busy='true'],
+  .year-dropdown-menu {
     animation: none;
   }
 
   .ambient-orb,
+  .ambient-art-wash,
   .scheme-thumb,
   .gallery-card-img,
   .gallery-card-hint,

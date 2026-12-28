@@ -1,6 +1,9 @@
 package cn.yeliyang.lxhwallpaper.ui
 
+import android.animation.ValueAnimator
 import android.app.ActivityManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -20,6 +23,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -30,7 +34,6 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import cn.yeliyang.lxhwallpaper.BuildConfig
 import cn.yeliyang.lxhwallpaper.LxhApp
-import cn.yeliyang.lxhwallpaper.data.ApkDownloadResult
 import cn.yeliyang.lxhwallpaper.data.AppRelease
 import cn.yeliyang.lxhwallpaper.data.AppUpdater
 import cn.yeliyang.lxhwallpaper.data.ArchiveYearEntry
@@ -40,6 +43,7 @@ import cn.yeliyang.lxhwallpaper.data.LastSyncStatus
 import cn.yeliyang.lxhwallpaper.data.Manifest
 import cn.yeliyang.lxhwallpaper.data.ManifestFetchResult
 import cn.yeliyang.lxhwallpaper.data.ManifestParser
+import cn.yeliyang.lxhwallpaper.data.UpdateCheckResult
 import cn.yeliyang.lxhwallpaper.data.YearArchiveFetchResult
 import cn.yeliyang.lxhwallpaper.databinding.ActivityMainBinding
 import cn.yeliyang.lxhwallpaper.domain.AppPalette
@@ -53,14 +57,13 @@ import cn.yeliyang.lxhwallpaper.domain.SyncAction
 import cn.yeliyang.lxhwallpaper.domain.SyncDecision
 import cn.yeliyang.lxhwallpaper.domain.ThemeEngine
 import cn.yeliyang.lxhwallpaper.domain.WallpaperTarget
+import cn.yeliyang.lxhwallpaper.wallpaper.ForegroundApplyOutcome
 import cn.yeliyang.lxhwallpaper.wallpaper.GallerySaver
-import cn.yeliyang.lxhwallpaper.wallpaper.WallpaperApplyResult
 import coil.load
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.Instant
+import java.util.Locale
 
 class MainActivity :
     AppCompatActivity(),
@@ -72,6 +75,8 @@ class MainActivity :
     private lateinit var app: LxhApp
     private lateinit var adapter: GalleryAdapter
 
+    private val isSolarTerms: Boolean = BuildConfig.CADENCE == "solar_terms"
+
     private var currentManifest: Manifest? = null
     private var selectedArchiveYear: Int? = null
     private var loadedArchiveYear: Int? = null
@@ -82,10 +87,9 @@ class MainActivity :
 
     private var pendingSafSourceFile: File? = null
     private var isApplyingWallpaper: Boolean = false
-    private var isDownloadingUpdate: Boolean = false
-    private var pendingInstallApkFile: File? = null
 
     private var schemeMode: SchemeMode = SchemeMode.AUTO
+    private var onboardingDone: Boolean = false
     private var excludeFromRecents: Boolean = true
     private var paletteSeed: PaletteSeed = ThemeEngine.DEFAULT_SEED
     private var latestArtworkBitmap: android.graphics.Bitmap? = null
@@ -123,10 +127,13 @@ class MainActivity :
         }
         app = application as LxhApp
 
-        // Keep top-right settings icon clean with no unexplained permanent dot
-        binding.settingsDot.visibility = View.GONE
+        // Dynamic brand/cadence copy for Fork decoupling
+        binding.brandCluster.contentDescription = "返回 ${BuildConfig.DISPLAY_NAME} 默认主界面"
+        binding.heroImage.contentDescription = if (isSolarTerms) "最新节气壁纸预览" else "最新作品壁纸预览"
+        binding.galleryHeading.text = if (isSolarTerms) "节气图库" else "作品图库"
+        binding.yearDropdownBtn.contentDescription = if (isSolarTerms) "选择节气年份" else "选择归档年份"
 
-        // Unified 「嘿」 brand mark + clicking 「嘿·节气」 returns cleanly to default home state
+        // Unified brand mark + clicking brand returns cleanly to default home state
         binding.brandCluster.setOnClickListener { resetToDefaultHome() }
         LiquidGlassViewHelper.attachLiquidPressFeedback(binding.brandCluster, pressScale = 0.96f)
 
@@ -142,7 +149,7 @@ class MainActivity :
         }
         LiquidGlassViewHelper.attachLiquidPressFeedback(binding.heroImage, pressScale = 0.985f)
 
-        // Vertical 2-column Photo Library grid ("节气图库") — NOT a horizontal carousel
+        // Vertical 2-column Photo Library grid
         adapter = GalleryAdapter(activePalette) { issue -> openIssueDetail(issue) }
         binding.galleryRecycler.layoutManager = GridLayoutManager(this, 2)
         binding.galleryRecycler.adapter = adapter
@@ -156,7 +163,7 @@ class MainActivity :
         LiquidGlassViewHelper.attachLiquidPressFeedback(binding.btnSchemeNight, pressScale = 0.92f)
 
         binding.swipeRefresh.setOnRefreshListener {
-            refreshManifest(allowForegroundAutoCatchUp = true)
+            refreshManifest(allowForegroundAutoCatchUp = true, forceNetwork = true)
         }
 
         binding.btnSettings.setOnClickListener {
@@ -165,7 +172,7 @@ class MainActivity :
         LiquidGlassViewHelper.attachLiquidPressFeedback(binding.btnSettings, pressScale = 0.92f)
 
         binding.btnStatusRetry.setOnClickListener {
-            refreshManifest(allowForegroundAutoCatchUp = true)
+            refreshManifest(allowForegroundAutoCatchUp = true, forceNetwork = true)
         }
 
         binding.btnStatusOpenWeb.setOnClickListener {
@@ -174,7 +181,15 @@ class MainActivity :
 
         binding.btnUpdateDownload.setOnClickListener {
             val rel = currentManifest?.appRelease ?: return@setOnClickListener
-            startInAppUpdate(rel)
+            when (val check = AppUpdater.checkUpdate(rel, BuildConfig.VERSION_CODE, BuildConfig.SITE_URL)) {
+                is UpdateCheckResult.Available -> openBrowserForUpdate(check.downloadUrl)
+                is UpdateCheckResult.IncompatibleSdk -> {
+                    toast("该版本需要 Android ${check.release.minSdk}+，当前系统暂不支持")
+                }
+                UpdateCheckResult.UpToDate -> {
+                    toast("当前已是最新版本 v${BuildConfig.VERSION_NAME}")
+                }
+            }
         }
 
         binding.btnUpdateDismiss.setOnClickListener {
@@ -188,7 +203,7 @@ class MainActivity :
         binding.btnApplyLatest.setOnClickListener {
             val latest = currentManifest?.latestIssue()
             if (latest == null) {
-                toast("暂无可应用的节气壁纸")
+                toast(if (isSolarTerms) "暂无可应用的节气壁纸" else "暂无可应用的壁纸")
             } else {
                 applyIssueManually(latest)
             }
@@ -203,14 +218,14 @@ class MainActivity :
             }
         }
 
-        // Apply initial Liquid Glass palette, recent-task visibility, & today's lunar date
-        applyExcludeFromRecents(excludeFromRecents)
+        // Apply initial Liquid Glass palette & today's lunar date (do NOT hide from recents before onboardingDone!)
         refreshTodayLunarDate()
         applyVisualTheme(animateThumb = false)
 
         lifecycleScope.launch {
             val settings = app.prefs.current()
             schemeMode = settings.schemeMode
+            onboardingDone = settings.onboardingDone
             applyExcludeFromRecents(settings.excludeFromRecents)
             applyVisualTheme(animateThumb = false)
 
@@ -235,16 +250,7 @@ class MainActivity :
         if (schemeMode == SchemeMode.AUTO) {
             applyVisualTheme(animateThumb = false)
         }
-        refreshManifest(allowForegroundAutoCatchUp = true)
-    }
-
-    override fun onResume() {
-        super.onResume()
-        val pendingApk = pendingInstallApkFile
-        if (pendingApk != null && pendingApk.exists() && AppUpdater.canRequestPackageInstalls(this)) {
-            pendingInstallApkFile = null
-            launchApkInstaller(pendingApk)
-        }
+        refreshManifest(allowForegroundAutoCatchUp = true, forceNetwork = false)
     }
 
     override fun onDestroy() {
@@ -254,8 +260,8 @@ class MainActivity :
     }
 
     /**
-     * Clicking 「嘿·节气」 dismisses any open year dropdown, switches back to the newest
-     * solar-term year, and smoothly scrolls back to the latest solar-term hero card.
+     * Clicking the brand cluster dismisses any open year dropdown, switches back to the newest
+     * archive year, and smoothly scrolls back to the latest hero card.
      */
     private fun resetToDefaultHome() {
         yearPopup?.dismiss()
@@ -271,6 +277,10 @@ class MainActivity :
     }
 
     private fun refreshTodayLunarDate() {
+        if (!isSolarTerms) {
+            binding.topLunarDate.visibility = View.GONE
+            return
+        }
         val lunar = LunarCalendar.formatTodayLunarCst()
         if (lunar.isNotBlank()) {
             binding.topLunarDate.text = "今日 · $lunar"
@@ -327,14 +337,18 @@ class MainActivity :
         binding.schemeControl.background = LiquidGlassViewHelper.buildSegmentedTrack(this, palette)
         binding.schemeThumb.background = LiquidGlassViewHelper.buildSegmentedThumb(this, palette)
 
-        val thumbStepPx = LiquidGlassViewHelper.dp(this, 30.6f)
+        val measuredStep = if (binding.btnSchemeDay.left > 0) {
+            binding.btnSchemeDay.left.toFloat()
+        } else {
+            LiquidGlassViewHelper.dp(this, 30.6f)
+        }
         val targetIndex = when (schemeMode) {
             SchemeMode.AUTO -> 0
             SchemeMode.DAY -> 1
             SchemeMode.NIGHT -> 2
         }
-        val targetX = targetIndex * thumbStepPx
-        if (animateThumb) {
+        val targetX = targetIndex * measuredStep
+        if (animateThumb && ValueAnimator.areAnimatorsEnabled()) {
             binding.schemeThumb.animate()
                 .translationX(targetX)
                 .setDuration(260L)
@@ -343,6 +357,10 @@ class MainActivity :
         } else {
             binding.schemeThumb.translationX = targetX
         }
+
+        binding.btnSchemeAuto.isSelected = schemeMode == SchemeMode.AUTO
+        binding.btnSchemeDay.isSelected = schemeMode == SchemeMode.DAY
+        binding.btnSchemeNight.isSelected = schemeMode == SchemeMode.NIGHT
 
         binding.btnSchemeAuto.setTextColor(if (schemeMode == SchemeMode.AUTO) palette.ink else palette.inkSoft)
         ImageViewCompat.setImageTintList(
@@ -360,7 +378,6 @@ class MainActivity :
             cornerRadiusDp = 999f,
         )
         ImageViewCompat.setImageTintList(binding.btnSettings, ColorStateList.valueOf(palette.ink))
-        binding.settingsDot.visibility = View.GONE
 
         binding.noticeBanner.background = LiquidGlassViewHelper.buildGlassSurface(
             this,
@@ -377,9 +394,6 @@ class MainActivity :
             strong = true,
         )
         binding.updateBannerText.setTextColor(palette.ink)
-        binding.updateProgressBar.progressTintList = ColorStateList.valueOf(palette.accent)
-        binding.updateProgressBar.progressBackgroundTintList = ColorStateList.valueOf(palette.surfaceBorder)
-        binding.updateProgressText.setTextColor(palette.inkSoft)
         binding.btnUpdateDownload.applyLiquidStyle(palette, accent = true)
         binding.btnUpdateDismiss.setTextColor(palette.inkSoft)
 
@@ -537,17 +551,26 @@ class MainActivity :
         glassFrame.measure(widthSpec, heightSpec)
         val popupHeight = glassFrame.measuredHeight.coerceAtMost(maxHeightPx)
 
+        val animEnabled = ValueAnimator.areAnimatorsEnabled()
         val popup = PopupWindow(glassFrame, popupWidth, popupHeight, true).apply {
             isOutsideTouchable = true
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             elevation = LiquidGlassViewHelper.dp(this@MainActivity, 12f)
             setOnDismissListener {
-                binding.yearDropdownChevron.animate().rotation(0f).setDuration(180L).start()
+                if (animEnabled) {
+                    binding.yearDropdownChevron.animate().rotation(0f).setDuration(180L).start()
+                } else {
+                    binding.yearDropdownChevron.rotation = 0f
+                }
                 if (yearPopup === this) yearPopup = null
             }
         }
         yearPopup = popup
-        binding.yearDropdownChevron.animate().rotation(180f).setDuration(180L).start()
+        if (animEnabled) {
+            binding.yearDropdownChevron.animate().rotation(180f).setDuration(180L).start()
+        } else {
+            binding.yearDropdownChevron.rotation = 180f
+        }
 
         val xOff = binding.yearDropdownBtn.width - popupWidth
         val yOff = LiquidGlassViewHelper.dpInt(this, 6f)
@@ -606,81 +629,53 @@ class MainActivity :
         adapter.submitList(issues)
     }
 
-    private fun startInAppUpdate(release: AppRelease) {
-        if (isDownloadingUpdate) return
-        isDownloadingUpdate = true
-        binding.btnUpdateDownload.isEnabled = false
-        binding.btnUpdateDownload.text = "下载中…"
-        binding.updateProgressBar.visibility = View.VISIBLE
-        binding.updateProgressBar.isIndeterminate = false
-        binding.updateProgressBar.progress = 0
-        binding.updateProgressText.visibility = View.VISIBLE
-        binding.updateProgressText.text = "正在下载 v${release.versionName}…"
-
-        lifecycleScope.launch {
-            try {
-                val res = app.appUpdater.downloadVerifiedApk(release) { done, total ->
-                    val pct = if (total > 0L) ((done * 100L) / total).toInt().coerceIn(0, 100) else 0
-                    val doneMb = done / (1024.0 * 1024.0)
-                    val totalMb = (if (total > 0L) total else release.sizeBytes) / (1024.0 * 1024.0)
-                    runOnUiThread {
-                        binding.updateProgressBar.progress = pct
-                        binding.updateProgressText.text = String.format(
-                            java.util.Locale.US,
-                            "下载中 %d%%（%.2f / %.2f MB）· 自动校验 SHA-256",
-                            pct,
-                            doneMb,
-                            totalMb,
-                        )
-                    }
-                }
-                when (res) {
-                    is ApkDownloadResult.Success -> {
-                        binding.updateProgressBar.progress = 100
-                        binding.updateProgressText.text = "SHA-256 校验通过，正在调起安装…"
-                        if (AppUpdater.canRequestPackageInstalls(this@MainActivity)) {
-                            launchApkInstaller(res.file)
-                        } else {
-                            pendingInstallApkFile = res.file
-                            toast("请开启「允许安装来自此来源的应用」，返回后将自动安装")
-                            runCatching {
-                                startActivity(AppUpdater.createUnknownSourcesSettingsIntent(this@MainActivity))
-                            }.onFailure {
-                                openExternalUrl(BuildConfig.SITE_URL)
-                            }
-                        }
-                    }
-                    is ApkDownloadResult.ShaMismatch -> {
-                        binding.updateProgressText.text = "安装包 SHA-256 校验未通过，已拦截安装"
-                        toast("校验失败，已取消安装；可前往官网核对")
-                    }
-                    else -> {
-                        binding.updateProgressText.text = "下载失败，请检查网络或前往官网下载"
-                        toast("下载更新失败，正在为你打开官网…")
-                        openExternalUrl(BuildConfig.SITE_URL)
-                    }
-                }
-            } finally {
-                isDownloadingUpdate = false
-                binding.btnUpdateDownload.isEnabled = true
-                binding.btnUpdateDownload.text = "立即更新"
-            }
+    private fun showUpdateDialog(release: AppRelease, downloadUrl: String) {
+        val sizeMb = String.format(Locale.US, "%.2f MB", release.sizeBytes / (1024.0 * 1024.0))
+        val notes = release.notes.ifBlank { "优化体验与兼容性" }
+        val message = buildString {
+            append("最新版本：v${release.versionName}（$sizeMb）\n\n")
+            append("更新说明：\n$notes\n\n")
+            append("点击「前往下载」将调用系统浏览器下载官方安装包并完成安装。")
         }
+        AlertDialog.Builder(this)
+            .setTitle("发现新版本")
+            .setMessage(message)
+            .setPositiveButton("前往下载") { _, _ ->
+                openBrowserForUpdate(downloadUrl)
+            }
+            .setNegativeButton("稍后再说", null)
+            .show()
     }
 
-    private fun launchApkInstaller(apkFile: File) {
-        runCatching {
-            startActivity(AppUpdater.createInstallApkIntent(this, apkFile))
-        }.onFailure {
-            toast("无法拉起系统安装器，请前往官网下载")
-            openExternalUrl(BuildConfig.SITE_URL)
+    private fun openBrowserForUpdate(downloadUrl: String) {
+        val launched = runCatching {
+            startActivity(AppUpdater.createBrowserDownloadIntent(downloadUrl))
+        }.isSuccess
+        if (launched) {
+            toast("正在调用系统浏览器下载安装包…")
+            return
         }
+
+        // Fallback 1: try opening official website
+        val openedSite = runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(BuildConfig.SITE_URL)))
+        }.isSuccess
+        if (openedSite) {
+            toast("已打开官网，请在页面中下载最新安装包")
+            return
+        }
+
+        // Fallback 2: copy download URL to clipboard when no browser is available
+        runCatching {
+            val cm = getSystemService(ClipboardManager::class.java)
+            cm?.setPrimaryClip(ClipData.newPlainText("APK Download URL", downloadUrl))
+        }
+        toast("未找到可用浏览器，下载链接已复制到剪贴板，请手动粘贴到浏览器打开")
     }
 
     private fun openIssueDetail(issue: IssueItem) {
-        val sheet = IssueDetailBottomSheet()
-        sheet.setIssue(issue)
-        sheet.show(supportFragmentManager, IssueDetailBottomSheet.TAG)
+        IssueDetailBottomSheet.newInstance(issue)
+            .show(supportFragmentManager, IssueDetailBottomSheet.TAG)
     }
 
     override fun onOnboardingFinished(
@@ -702,16 +697,24 @@ class MainActivity :
                 anchorLatest = anchor,
                 pendingSaveOnlyAnchor = pendingSaveOnly,
             )
+            onboardingDone = true
+            applyExcludeFromRecents(app.prefs.current().excludeFromRecents)
             rearmScheduleFromCurrentManifest()
 
             if (applyImmediately) {
                 if (latest != null) {
-                    applyIssueAsAuto(latest, target)
+                    applyIssueAsAuto(latest, forceApply = true)
                 } else {
-                    refreshManifest(allowForegroundAutoCatchUp = true, forceApplyLatest = true)
+                    refreshManifest(allowForegroundAutoCatchUp = true, forceNetwork = true, forceApplyLatest = true)
                 }
             } else {
-                toast("设置已保存，将在下一期节气上线时自动生效")
+                toast(
+                    if (isSolarTerms) {
+                        "设置已保存，将在下一期节气上线时自动生效"
+                    } else {
+                        "设置已保存，将在下一期作品上线时自动生效"
+                    },
+                )
             }
         }
     }
@@ -737,28 +740,37 @@ class MainActivity :
 
     private fun applyExcludeFromRecents(exclude: Boolean) {
         excludeFromRecents = exclude
+        // Never hide from Recents before onboarding completes so users returning from system settings
+        // (notification/battery/autostart) can still switch back via the Recents switcher.
+        val effectiveExclude = exclude && onboardingDone
         runCatching {
             val am = getSystemService(ActivityManager::class.java) ?: return
-            am.appTasks.forEach { task -> task.setExcludeFromRecents(exclude) }
+            am.appTasks.forEach { task -> task.setExcludeFromRecents(effectiveExclude) }
         }
     }
 
     override fun onCheckUpdateRequested() {
         toast("正在检查最新版本…")
         lifecycleScope.launch {
-            when (val res = app.manifestRepository.fetchManifest()) {
+            when (val res = app.manifestRepository.fetchManifest(forceNetwork = true)) {
                 is ManifestFetchResult.Success -> {
                     currentManifest = res.manifest
                     app.prefs.cacheManifest(res.rawJson)
                     renderManifest(res.manifest)
-                    val rel = res.manifest.appRelease
-                    if (rel != null && rel.versionCode > BuildConfig.VERSION_CODE) {
-                        binding.updateBannerText.text =
-                            "发现新版本 v${rel.versionName}：${rel.notes.ifBlank { "优化体验与兼容性" }}"
-                        binding.updateBanner.visibility = View.VISIBLE
-                        startInAppUpdate(rel)
-                    } else {
-                        toast("当前已是最新版本 v${BuildConfig.VERSION_NAME}")
+                    when (val check = AppUpdater.checkUpdate(res.manifest.appRelease, BuildConfig.VERSION_CODE, BuildConfig.SITE_URL)) {
+                        is UpdateCheckResult.Available -> {
+                            val rel = check.release
+                            binding.updateBannerText.text =
+                                "发现新版本 v${rel.versionName}：${rel.notes.ifBlank { "优化体验与兼容性" }}"
+                            binding.updateBanner.visibility = View.VISIBLE
+                            showUpdateDialog(rel, check.downloadUrl)
+                        }
+                        is UpdateCheckResult.IncompatibleSdk -> {
+                            toast("发现 v${check.release.versionName}，但需要 Android ${check.release.minSdk}+，当前系统暂不支持")
+                        }
+                        UpdateCheckResult.UpToDate -> {
+                            toast("当前已是最新版本 v${BuildConfig.VERSION_NAME}")
+                        }
                     }
                 }
                 else -> toast("检查更新失败，请稍后重试")
@@ -768,11 +780,12 @@ class MainActivity :
 
     private fun refreshManifest(
         allowForegroundAutoCatchUp: Boolean,
+        forceNetwork: Boolean = false,
         forceApplyLatest: Boolean = false,
     ) {
         binding.swipeRefresh.isRefreshing = true
         lifecycleScope.launch {
-            val res = app.manifestRepository.fetchManifest()
+            val res = app.manifestRepository.fetchManifest(forceNetwork = forceNetwork)
             binding.swipeRefresh.isRefreshing = false
             when (res) {
                 is ManifestFetchResult.Success -> {
@@ -786,7 +799,7 @@ class MainActivity :
                         val settings = app.prefs.current()
                         val latest = res.manifest.latestIssue()
                         if (forceApplyLatest && latest != null && settings.target != null) {
-                            applyIssueAsAuto(latest, settings.target)
+                            applyIssueAsAuto(latest, forceApply = true)
                         } else {
                             when (
                                 val decision = SyncDecision.decideBackgroundSync(
@@ -799,7 +812,7 @@ class MainActivity :
                                 }
                                 is SyncAction.Apply -> {
                                     if (latest != null && settings.target != null) {
-                                        applyIssueAsAuto(latest, settings.target)
+                                        applyIssueAsAuto(latest, forceApply = false)
                                     }
                                 }
                                 is SyncAction.Skip -> Unit
@@ -838,20 +851,31 @@ class MainActivity :
 
         lifecycleScope.launch {
             val settings = app.prefs.current()
-            val rel = manifest.appRelease
-            if (rel != null && rel.versionCode > BuildConfig.VERSION_CODE && rel.versionCode != settings.dismissedUpdateVersionCode) {
+            val updateCheck = AppUpdater.checkUpdate(
+                release = manifest.appRelease,
+                currentVersionCode = BuildConfig.VERSION_CODE,
+                baseUrl = BuildConfig.SITE_URL,
+            )
+            if (updateCheck is UpdateCheckResult.Available &&
+                updateCheck.release.versionCode != settings.dismissedUpdateVersionCode
+            ) {
+                val rel = updateCheck.release
                 binding.updateBannerText.text =
                     "发现新版本 v${rel.versionName}：${rel.notes.ifBlank { "优化体验与兼容性" }}"
                 binding.updateBanner.visibility = View.VISIBLE
-            } else if (!isDownloadingUpdate) {
+            } else {
                 binding.updateBanner.visibility = View.GONE
             }
 
             val latest = manifest.latestIssue()
             if (latest == null) {
-                binding.heroTitle.text = "等待首期节气图上线"
+                binding.heroTitle.text = if (isSolarTerms) "等待首期节气图上线" else "等待首期作品上线"
                 binding.heroLatestBadge.visibility = View.GONE
-                binding.heroMeta.text = "官方发布新节气图后将自动显示在这里"
+                binding.heroMeta.text = if (isSolarTerms) {
+                    "官方发布新节气图后将自动显示在这里"
+                } else {
+                    "官方发布新作品后将自动显示在这里"
+                }
                 binding.heroSyncInfo.visibility = View.GONE
                 binding.yearDropdownBtn.visibility = View.GONE
                 binding.galleryCount.visibility = View.GONE
@@ -894,7 +918,7 @@ class MainActivity :
             binding.heroSyncInfo.text = if (settings.autoUpdate) "自动同步已开启 · $nextStr" else "自动同步已关闭"
             binding.heroSyncInfo.visibility = View.VISIBLE
 
-            // Default directly to the newest solar-term year (no "近一年" option in vertical library)
+            // Default directly to the newest archive year
             val years = manifest.archiveYears
             if (years.isEmpty()) {
                 selectedArchiveYear = null
@@ -924,28 +948,17 @@ class MainActivity :
         isApplyingWallpaper = true
         lifecycleScope.launch {
             try {
-                val settings = app.prefs.current()
-                val target = settings.target ?: WallpaperTarget.BOTH
-                val variant = if (settings.useOriginal) issue.orig else issue.display
                 toast("正在准备「${issue.title}」壁纸…")
-
-                when (val dl = app.imageFetcher.downloadVerified(variant.url, variant.sha256)) {
-                    is ImageFetchResult.Success -> {
-                        when (val applied = app.wallpaperApplier.apply(dl.file, issue.subjectBox, target)) {
-                            WallpaperApplyResult.Success -> {
-                                val update = SyncDecision.onManualApply(
-                                    selected = issue.asRef(),
-                                    currentManifestLatest = currentManifest?.latestIssue()?.asRef(),
-                                )
-                                app.prefs.recordManualApply(update.applied, update.lastAutoHandled)
-                                toast("已将「${issue.title}」设为壁纸")
-                            }
-                            is WallpaperApplyResult.Failed -> {
-                                toast("设置壁纸失败：${applied.reason}")
-                            }
-                        }
-                    }
-                    else -> toast("图片下载或校验失败，已保留当前壁纸")
+                when (
+                    val res = app.wallpaperCoordinator.applyManually(
+                        issue = issue,
+                        currentManifestLatest = currentManifest?.latestIssue()?.asRef(),
+                    )
+                ) {
+                    ForegroundApplyOutcome.Applied -> toast("已将「${issue.title}」设为壁纸")
+                    is ForegroundApplyOutcome.ApplyFailed -> toast("设置壁纸失败：${res.reason}")
+                    is ForegroundApplyOutcome.DownloadFailed -> toast("图片下载或校验失败，已保留当前壁纸")
+                    ForegroundApplyOutcome.Skipped -> Unit
                 }
             } finally {
                 isApplyingWallpaper = false
@@ -953,30 +966,24 @@ class MainActivity :
         }
     }
 
-    private fun applyIssueAsAuto(issue: IssueItem, target: WallpaperTarget) {
+    private fun applyIssueAsAuto(issue: IssueItem, forceApply: Boolean) {
         if (isApplyingWallpaper) return
         isApplyingWallpaper = true
         lifecycleScope.launch {
             try {
-                val settings = app.prefs.current()
-                val variant = if (settings.useOriginal) issue.orig else issue.display
-                when (val dl = app.imageFetcher.downloadVerified(variant.url, variant.sha256)) {
-                    is ImageFetchResult.Success -> {
-                        when (val applied = app.wallpaperApplier.apply(dl.file, issue.subjectBox, target)) {
-                            WallpaperApplyResult.Success -> {
-                                app.prefs.recordAutoApply(issue.asRef())
-                                toast("已自动换上最新节气「${issue.title}」")
-                            }
-                            is WallpaperApplyResult.Failed -> {
-                                app.prefs.setSyncStatus(LastSyncStatus.APPLY_FAILED, applied.reason)
-                                toast("自动设置壁纸受限：${applied.reason}")
-                            }
-                        }
+                when (val res = app.wallpaperCoordinator.applyForegroundAuto(issue, forceApply = forceApply)) {
+                    ForegroundApplyOutcome.Applied -> {
+                        toast(
+                            if (isSolarTerms) {
+                                "已自动换上最新节气「${issue.title}」"
+                            } else {
+                                "已自动换上最新壁纸「${issue.title}」"
+                            },
+                        )
                     }
-                    else -> {
-                        app.prefs.setSyncStatus(LastSyncStatus.APPLY_FAILED, "壁纸下载校验未通过")
-                        toast("壁纸下载校验未通过，已保留当前壁纸")
-                    }
+                    is ForegroundApplyOutcome.ApplyFailed -> toast("自动设置壁纸受限：${res.reason}")
+                    is ForegroundApplyOutcome.DownloadFailed -> toast("壁纸下载校验未通过，已保留当前壁纸")
+                    ForegroundApplyOutcome.Skipped -> Unit
                 }
             } finally {
                 isApplyingWallpaper = false

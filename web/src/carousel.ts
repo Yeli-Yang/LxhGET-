@@ -132,6 +132,7 @@ export function computeCardPose(signedDistance: number, spacingPx: number): Card
 
 export interface CarouselOptions {
   initialIndex: number;
+  cadence?: 'solar_terms' | 'none';
   onActiveChange: (slot: GallerySlot, activeIdx: number, imgEl: HTMLImageElement | null) => void;
   onSelectCenter: (issue: IssueItem, imgEl: HTMLImageElement) => void;
 }
@@ -156,6 +157,8 @@ interface SlotView {
   logicalIndex: number | null;
   boundSlotKey: string;
   boundIssueId: string | null;
+  framedStageW: number;
+  framedStageH: number;
 }
 
 export function mountCircularGallery(
@@ -227,6 +230,8 @@ export function mountCircularGallery(
       logicalIndex: null,
       boundSlotKey: '',
       boundIssueId: null,
+      framedStageW: -1,
+      framedStageH: -1,
     };
   });
 
@@ -250,14 +255,17 @@ export function mountCircularGallery(
   const history: Array<{ x: number; t: number }> = [];
 
   const referenceAspect = resolveReferenceAspect(items);
+  const altSuffix = opts.cadence === 'none' ? '作品图' : '节气图';
+
+  function computeSpacingForStage(stageW: number, stageH: number): number {
+    const refMetrics = computeCardMetrics(stageW, stageH, referenceAspect);
+    return computeCarouselSpacing(stageW, refMetrics.width);
+  }
 
   function getSpacingPx(): number {
-    const refMetrics = computeCardMetrics(
-      stageEl.clientWidth,
-      stageEl.clientHeight,
-      referenceAspect,
-    );
-    return computeCarouselSpacing(stageEl.clientWidth, refMetrics.width);
+    const w = lastStageW >= 0 ? lastStageW : stageEl.clientWidth;
+    const h = lastStageH >= 0 ? lastStageH : stageEl.clientHeight;
+    return computeSpacingForStage(w, h);
   }
 
   function getBestLoadedImg(view: SlotView): HTMLImageElement | null {
@@ -278,19 +286,22 @@ export function mountCircularGallery(
     return null;
   }
 
-  function applyCardAspectFrame(view: SlotView, item: GallerySlot): void {
+  function applyCardAspectFrame(
+    view: SlotView,
+    item: GallerySlot,
+    stageW: number,
+    stageH: number,
+  ): void {
     const aspect = item.issue
       ? item.issue.display.w / Math.max(1, item.issue.display.h)
       : referenceAspect;
-    const { width: rw, height: rh } = computeCardMetrics(
-      stageEl.clientWidth,
-      stageEl.clientHeight,
-      aspect,
-    );
+    const { width: rw, height: rh } = computeCardMetrics(stageW, stageH, aspect);
     view.el.style.width = `${rw}px`;
     view.el.style.height = `${rh}px`;
     view.el.style.marginLeft = `${Math.round(-rw / 2)}px`;
     view.el.style.marginTop = `${Math.round(-rh / 2)}px`;
+    view.framedStageW = stageW;
+    view.framedStageH = stageH;
   }
 
   function clearImageElement(img: HTMLImageElement): void {
@@ -308,7 +319,7 @@ export function mountCircularGallery(
     if (view.thumbImg.dataset.src === thumbUrl) return;
 
     view.thumbImg.dataset.src = thumbUrl;
-    view.thumbImg.alt = `${item.title} 节气图`;
+    view.thumbImg.alt = `${item.title} ${altSuffix}`;
     view.thumbImg.src = thumbUrl;
     if (view.thumbImg.complete && view.thumbImg.naturalWidth > 0) {
       view.thumbImg.classList.add('is-ready');
@@ -316,10 +327,15 @@ export function mountCircularGallery(
     }
   }
 
-  function bindSlotContent(view: SlotView, logicalIndex: number, absDistance: number): void {
+  function bindSlotContent(
+    view: SlotView,
+    logicalIndex: number,
+    absDistance: number,
+    stageW: number,
+    stageH: number,
+  ): void {
     const idx = wrapIndex(logicalIndex, count);
     const item = items[idx];
-    applyCardAspectFrame(view, item);
 
     view.logicalIndex = logicalIndex;
     view.el.dataset.logicalIndex = String(logicalIndex);
@@ -327,8 +343,14 @@ export function mountCircularGallery(
     const bindKey = `${idx}:${item.status}:${item.issue?.id ?? ''}`;
     const isNearVisible = absDistance <= 2.3;
     const isCenter = absDistance < 0.35;
+    const contentChanged = view.boundSlotKey !== bindKey;
+    const stageSizeChanged = view.framedStageW !== stageW || view.framedStageH !== stageH;
 
-    if (view.boundSlotKey === bindKey) {
+    if (contentChanged || stageSizeChanged) {
+      applyCardAspectFrame(view, item, stageW, stageH);
+    }
+
+    if (!contentChanged) {
       if (item.issue && isNearVisible) {
         ensureThumbLoaded(view, item, isCenter);
       }
@@ -424,9 +446,11 @@ export function mountCircularGallery(
   }
 
   function renderFrame(): void {
-    lastStageW = stageEl.clientWidth;
-    lastStageH = stageEl.clientHeight;
-    const spacing = getSpacingPx();
+    const stageW = stageEl.clientWidth;
+    const stageH = stageEl.clientHeight;
+    lastStageW = stageW;
+    lastStageH = stageH;
+    const spacing = computeSpacingForStage(stageW, stageH);
     const baseIndex = Math.round(position);
 
     const needed =
@@ -453,7 +477,7 @@ export function mountCircularGallery(
       const logicalIndex = reconciled[i];
       const d = logicalIndex - position;
       const absD = Math.abs(d);
-      bindSlotContent(view, logicalIndex, absD);
+      bindSlotContent(view, logicalIndex, absD, stageW, stageH);
 
       const pose = computeCardPose(d, spacing);
       const isCenter = absD < 0.32;

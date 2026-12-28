@@ -1,5 +1,7 @@
 # 嘿·节气：品牌更名、极简「嘿」字统一徽标、年份下拉框与归位优化设计文档
 
+> Status: Historical Spec (Superseded by v1.2.0)
+
 ## 1. 目标与背景
 - **品牌统一**：网站与 Android 客户端显示名统一改为 **「嘿·节气」**（保留现有仓库名、域名 `lxh.yeliyang.cn` 与 Android `applicationId` `cn.yeliyang.lxhwallpaper`，确保老版本无缝覆盖升级）。
 - **单一极简「嘿」字纯矢量徽标**：放弃 24 节气多图切换，统一采用基于开源字体 Noto Serif SC（SIL OFL-1.1）提取的纯矢量 **「嘿」** 字印章徽标，同时覆盖网页浏览器标签栏 Favicon（`web/public/favicon.svg`）、网页顶栏徽标、Android 桌面自适应图标（`ic_launcher`）与 Android 顶栏徽标；并同步清理早期遗留的通知栏猫耳轮廓，替换为极简单色日升矢量。

@@ -1,5 +1,8 @@
 name: CI
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main]
@@ -38,6 +41,23 @@ jobs:
           npm ci
           npm test
           npm run build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Python CLI for end-to-end stage & verify
+        run: pip install -e tools
+      - name: End-to-end synthetic stage & verify with built web/dist
+        run: |
+          TMP_PRIV=$(mktemp -d)
+          TMP_DIST=$(mktemp -d)
+          trap 'rm -rf "$TMP_PRIV" "$TMP_DIST"' EXIT
+          lxh-tool gen-fixtures --private-dir "$TMP_PRIV" --count 4
+          lxh-tool stage \
+            --config config/project.config.json \
+            --web-dist web/dist \
+            --private-dir "$TMP_PRIV" \
+            --out "$TMP_DIST"
+          lxh-tool verify --dist "$TMP_DIST" --schema-dir schema
 
   android:
     name: Android Unit Tests, Lint & APK Gate
@@ -54,7 +74,7 @@ jobs:
         run: |
           chmod +x ./gradlew
           ./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease --no-daemon
-      - name: Verify Release APK size (< 5 MB) and minimal permissions
+      - name: Verify Release APK size (< 5 MB) and fail-closed permission allowlist
         run: |
           APK="android/app/build/outputs/apk/release/app-release-unsigned.apk"
           SIZE=$(stat -c%s "$APK")
@@ -66,9 +86,61 @@ jobs:
           AAPT2=$(find "${ANDROID_HOME}/build-tools" -name aapt2 | sort -V | tail -n 1)
           PERMS=$("$AAPT2" dump permissions "$APK")
           echo "$PERMS"
-          for FORBIDDEN in WRITE_EXTERNAL_STORAGE READ_EXTERNAL_STORAGE READ_MEDIA_IMAGES com.google.android.c2dm; do
-            if echo "$PERMS" | grep -q "$FORBIDDEN"; then
-              echo "ERROR: Forbidden permission detected: $FORBIDDEN" >&2
-              exit 1
-            fi
-          done
+          PERMS_OUT="$PERMS" python3 - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+
+          with open("config/project.config.json", encoding="utf-8") as f:
+              app_id = json.load(f)["android_application_id"]
+
+          dyn_perm = f"{app_id}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+          allowed_uses = {
+              "android.permission.INTERNET",
+              "android.permission.ACCESS_NETWORK_STATE",
+              "android.permission.SET_WALLPAPER",
+              "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
+              "android.permission.POST_NOTIFICATIONS",
+              "android.permission.WAKE_LOCK",
+              "android.permission.RECEIVE_BOOT_COMPLETED",
+              "android.permission.FOREGROUND_SERVICE",
+              dyn_perm,
+          }
+          allowed_declared = {dyn_perm}
+
+          raw = os.environ["PERMS_OUT"]
+          found_uses = []
+          found_declared = []
+          for line in raw.splitlines():
+              line = line.strip()
+              if not line or line.startswith("package:"):
+                  continue
+              if line.startswith("uses-permission") or line.startswith("optional-permission"):
+                  m = re.search(r"name='([^']+)'", line)
+                  if not m:
+                      print(f"ERROR: Could not parse permission line: {line}", file=sys.stderr)
+                      sys.exit(1)
+                  found_uses.append(m.group(1))
+              elif line.startswith("permission:"):
+                  perm_name = line.split(":", 1)[1].strip().strip("'")
+                  found_declared.append(perm_name)
+              else:
+                  print(f"ERROR: Unexpected aapt2 permission line: {line}", file=sys.stderr)
+                  sys.exit(1)
+
+          if not found_uses:
+              print("ERROR: No uses-permission entries parsed from APK (fail-closed)", file=sys.stderr)
+              sys.exit(1)
+
+          disallowed_uses = sorted(set(found_uses) - allowed_uses)
+          disallowed_declared = sorted(set(found_declared) - allowed_declared)
+          if disallowed_uses or disallowed_declared:
+              for p in disallowed_uses:
+                  print(f"ERROR: Non-allowlisted uses-permission detected: {p}", file=sys.stderr)
+              for p in disallowed_declared:
+                  print(f"ERROR: Non-allowlisted custom permission declared: {p}", file=sys.stderr)
+              sys.exit(1)
+
+          print(f"OK: All {len(found_uses)} APK permissions are strictly within the allowlist.")
+          PY

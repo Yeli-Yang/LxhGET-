@@ -1,4 +1,4 @@
-import { formatBytes, Manifest, safeExternalUrl } from './api';
+import { formatBytes, getFriendlyApkFilename, Manifest, safeExternalUrl } from './api';
 import { ProjectConfig } from './config';
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -33,9 +33,10 @@ async function copyValue(value: string, button: HTMLButtonElement, label: string
   }, 1600);
 }
 
-function buildBackRow(onBack: () => void): HTMLElement {
+function buildBackRow(config: ProjectConfig, onBack: () => void): HTMLElement {
   const bar = el('div', 'subpage-nav');
-  const btn = el('button', 'btn-glass back-btn', '返回节气画廊');
+  const label = config.cadence === 'solar_terms' ? '返回节气画廊' : '返回作品画廊';
+  const btn = el('button', 'btn-glass back-btn', label);
   btn.type = 'button';
   btn.addEventListener('click', onBack);
   bar.append(btn);
@@ -48,7 +49,7 @@ export function buildAndroidSubpage(
   onBack: () => void,
 ): HTMLElement {
   const page = el('section', 'subpage');
-  page.append(buildBackRow(onBack));
+  page.append(buildBackRow(config, onBack));
 
   const card = el('div', 'subpage-card');
   card.append(
@@ -75,7 +76,7 @@ export function buildAndroidSubpage(
     const actions = el('div', 'subpage-actions');
     const dl = el('a', 'btn-accent', `下载安装包 v${rel.version_name}`);
     dl.href = rel.apk_url;
-    dl.download = '';
+    dl.download = getFriendlyApkFilename(rel.apk_url);
     actions.append(dl);
 
     if (repoUrl) {
@@ -146,7 +147,7 @@ export function buildIosSubpage(
   onBack: () => void,
 ): HTMLElement {
   const page = el('section', 'subpage');
-  page.append(buildBackRow(onBack));
+  page.append(buildBackRow(config, onBack));
 
   const card = el('div', 'subpage-card');
   card.append(

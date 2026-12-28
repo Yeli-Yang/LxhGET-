@@ -1,10 +1,10 @@
 # Fork 指南：5 分钟复刻给任意画师或 IP
 
-本仓库在架构设计之初就与特定 IP 解耦：**零硬编码节气表、零官方图片、单一配置源**。如果你想 Fork 本仓库用来追更自己喜欢的画师、漫画或摄影师，只需要以下 4 步：
+本仓库在架构设计之初就与特定 IP 解耦：**零硬编码官方图片、零私有密钥、单一主配置源**。如果你想 Fork 本仓库用来追更自己喜欢的画师、漫画或摄影师，按以下 4 步即可完成部署：
 
-## 1. 修改唯一配置文件 `config/project.config.json`
+## 1. 修改全局配置文件 `config/project.config.json`
 
-只需改动这一份文件，Web 前端、Android 客户端（包括 `applicationId`、`app_name`、`SITE_URL`）和 Python CLI 会自动全部同步：
+只需改动这一份文件，Web 前端（含页面 `<title>` 与描述）、Android 客户端（包括 `applicationId`、`app_name`、`SITE_URL`、`cadence`）和 Python CLI 会自动同步：
 
 - `project_id` / `display_name` / `short_name` / `tagline`：你的站点与 App 名称。
 - `site_url`：你的 Cloudflare 域名（例如 `https://wallpapers.example.com`）。
@@ -12,10 +12,17 @@
 - `android_application_id`：改成你自己的包名（例如 `com.example.artistwallpaper`）。
 - `cadence`：
   - 若对方按中国 24 节气更新，保持 `"solar_terms"`；
-  - 若对方不固定日期更新，改为 `"none"`（服务端不下发节气窗口，客户端默认走 `poll.idle_interval_hours` 定时检查，可在配置里调成 `12` 或 `24` 小时）。
+  - 若对方不固定日期更新，改为 `"none"`（隐藏农历与节气文案，服务端不下发节气窗口，客户端默认走 `poll.idle_interval_hours` 定时检查，可在配置里调成 `12` 或 `24` 小时）。
+- `archive_all_years` / `year_grouping`：是否按年归档全部历史作品及分组口径（`"solar_term_year"` 或 `"calendar_year"`）。
 - `sources`：填入你关注的画师官方主页链接（供你的 Agent 或你自己巡检用）。
 - `source_default_credit` 与 `copyright_notice`：明确署名与版权归属。
 - `signing_cert_sha256` / `ios_shortcut_url`：准备好签名证书和 iCloud 快捷指令链接后再填，留空时页面会自动隐藏对应条目。
+
+### 可选：替换品牌矢量图标
+
+本仓库默认自带「嘿·节气」的纯矢量品牌字标，如果你 Fork 用于其他画师或 IP，可按需替换为自己的纯矢量图标：
+- **Android 桌面图标与顶栏徽标**：替换 `android/app/src/main/res/drawable/ic_launcher_foreground.xml`（桌面自适应启动图标前景）与 `android/app/src/main/res/drawable/ic_brand_hei.xml`（App 顶栏品牌徽标）。
+- **Web 浏览器标签页图标**：替换 `web/public/favicon.svg`（公开仓库防泄漏门禁只允许 `web/public/*.svg` 矢量文件，严禁放入 `.png`/`.jpg` 位图）。
 
 ## 2. 准备仓库外的私有目录
 
@@ -24,7 +31,9 @@
 ## 3. 构建网页与 Android 客户端
 
 ```bash
-# 1. 构建静态网页
+# 1. 安装 Python 工具链与构建静态网页
+python -m venv tools/.venv
+tools/.venv/bin/pip install -e tools          # Windows: tools\.venv\Scripts\pip.exe install -e tools
 cd web && npm ci && npm run build && cd ..
 
 # 2. 用你的本地图登记、打包并校验
@@ -37,10 +46,16 @@ lxh-tool verify --dist "../my-ip-private/dist"
 cd android && ./gradlew assembleRelease
 ```
 
-## 4. 部署到 Cloudflare Workers Static Assets
+## 4. 修改 `web/wrangler.jsonc` 并部署到 Cloudflare Workers Static Assets
 
-在 `web/wrangler.jsonc` 中修改 `"name"` 为你的 Worker 名称，然后：
-```bash
-cd web && npx wrangler deploy --assets "../my-ip-private/dist"
-```
-在 Cloudflare Dashboard 为该 Worker 绑定你的自定义域名即可上线。
+> [!IMPORTANT]
+> 本仓库的 `web/wrangler.jsonc` 保留了作者个人的自定义域名 `routes`（`lxh.yeliyang.cn`）。**Fork 后必须先修改或删除 `routes` 字段**，否则执行 `wrangler deploy` 时会因无权操作该 Zone 而直接报错！
+
+1. 打开 `web/wrangler.jsonc`：
+   - 将 `"name"` 改为你自己的 Worker 名称；
+   - **删除 `"routes"` 数组**（稍后在 Cloudflare Dashboard 绑定自定义域名），或将 `"pattern"` 改为你自己在 Cloudflare 托管的自定义域名。
+2. 执行纯静态部署（不消耗 Worker 脚本配额）：
+   ```bash
+   cd web && npx wrangler deploy --assets "../my-ip-private/dist"
+   ```
+3. 如果上一步删除了 `routes`，在 Cloudflare Dashboard 为该 Worker 绑定你的自定义域名即可上线。

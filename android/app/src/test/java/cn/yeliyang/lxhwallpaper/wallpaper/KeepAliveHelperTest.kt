@@ -8,18 +8,21 @@ import org.junit.Test
 class KeepAliveHelperTest {
 
     @Test
-    fun detectsChineseOemsAndHyperOsLockCarouselTip() {
+    fun detectsChineseOemsAndNeutralizesCopyWhenNotSolarTerms() {
         val xiaomi = KeepAliveHelper.profileFor("Xiaomi", "Redmi")
         assertTrue(xiaomi.requiresOemAutostartStep)
-        assertTrue(xiaomi.showLockCarouselTip)
         assertTrue(xiaomi.guidanceText.contains("无限制"))
+
+        val honor = KeepAliveHelper.profileFor("HONOR", "HONOR")
+        assertTrue(honor.requiresOemAutostartStep)
+        assertTrue(honor.vendorLabel.contains("荣耀"))
 
         val huawei = KeepAliveHelper.profileFor("HUAWEI", "HUAWEI")
         assertTrue(huawei.requiresOemAutostartStep)
-        assertFalse(huawei.showLockCarouselTip)
 
-        val oppo = KeepAliveHelper.profileFor("OnePlus", "OnePlus")
-        assertTrue(oppo.requiresOemAutostartStep)
+        val oppoNeutral = KeepAliveHelper.profileFor("OnePlus", "OnePlus", isSolarTerms = false)
+        assertTrue(oppoNeutral.requiresOemAutostartStep)
+        assertFalse(oppoNeutral.guidanceText.contains("节气"))
 
         val vivo = KeepAliveHelper.profileFor("vivo", "iQOO")
         assertTrue(vivo.requiresOemAutostartStep)
@@ -29,39 +32,6 @@ class KeepAliveHelperTest {
     fun nativePixelDoesNotRequireOemAutostartStep() {
         val pixel = KeepAliveHelper.profileFor("Google", "google")
         assertFalse(pixel.requiresOemAutostartStep)
-        assertFalse(pixel.showLockCarouselTip)
-    }
-
-    @Test
-    fun checklistSummaryCountsRemainingItemsAccurately() {
-        val summary = KeepAliveHelper.summarizeChecklist(
-            notificationsGranted = true,
-            batteryOptimizationIgnored = false,
-            requiresOemAutostart = true,
-            oemAutostartVisited = false,
-        )
-        assertEquals(2, summary.missingCount)
-        assertFalse(summary.allReady)
-
-        val ready = KeepAliveHelper.summarizeChecklist(
-            notificationsGranted = true,
-            batteryOptimizationIgnored = true,
-            requiresOemAutostart = false,
-            oemAutostartVisited = false,
-            hibernationExempt = true,
-        )
-        assertEquals(0, ready.missingCount)
-        assertTrue(ready.allReady)
-
-        val hibernating = KeepAliveHelper.summarizeChecklist(
-            notificationsGranted = true,
-            batteryOptimizationIgnored = true,
-            requiresOemAutostart = false,
-            oemAutostartVisited = false,
-            hibernationExempt = false,
-        )
-        assertEquals(1, hibernating.missingCount)
-        assertFalse(hibernating.allReady)
     }
 
     @Test
@@ -75,12 +45,14 @@ class KeepAliveHelperTest {
     @Test
     fun chineseOemRomsHideUnsupportedNativeHibernationStep() {
         val xiaomi = KeepAliveHelper.profileFor("Xiaomi", "Redmi")
-        val huawei = KeepAliveHelper.profileFor("HUAWEI", "HONOR")
+        val honor = KeepAliveHelper.profileFor("HONOR", "HONOR")
+        val huawei = KeepAliveHelper.profileFor("HUAWEI", "HUAWEI")
         val oppo = KeepAliveHelper.profileFor("OnePlus", "OnePlus")
         val vivo = KeepAliveHelper.profileFor("vivo", "iQOO")
         val pixel = KeepAliveHelper.profileFor("Google", "google")
 
         assertFalse(KeepAliveHelper.shouldShowHibernationStep(34, xiaomi))
+        assertFalse(KeepAliveHelper.shouldShowHibernationStep(34, honor))
         assertFalse(KeepAliveHelper.shouldShowHibernationStep(34, huawei))
         assertFalse(KeepAliveHelper.shouldShowHibernationStep(34, oppo))
         assertFalse(KeepAliveHelper.shouldShowHibernationStep(34, vivo))
@@ -89,12 +61,17 @@ class KeepAliveHelperTest {
     }
 
     @Test
-    fun autostartCandidatesPrioritizeDetectedVendor() {
+    fun autostartCandidatesPrioritizeHonorMagicOsAndOtherVendors() {
         val miList = KeepAliveHelper.autostartComponentsFor("Xiaomi", "Redmi")
         assertTrue(miList.isNotEmpty())
         assertEquals("com.miui.securitycenter", miList.first().first)
 
-        val hwList = KeepAliveHelper.autostartComponentsFor("HUAWEI", "HONOR")
+        val honorList = KeepAliveHelper.autostartComponentsFor("HONOR", "HONOR")
+        assertTrue(honorList.isNotEmpty())
+        assertEquals("com.hihonor.systemmanager", honorList.first().first)
+        assertTrue(honorList.any { it.first == "com.huawei.systemmanager" })
+
+        val hwList = KeepAliveHelper.autostartComponentsFor("HUAWEI", "HUAWEI")
         assertTrue(hwList.isNotEmpty())
         assertEquals("com.huawei.systemmanager", hwList.first().first)
     }

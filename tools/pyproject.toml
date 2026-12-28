@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lxh-tool"
-version = "1.0.0"
+version = "1.2.0"
 description = "Deterministic preview, staging, verification, and repo-hygiene CLI for LxhGET-"
 requires-python = ">=3.10"
 dependencies = [
