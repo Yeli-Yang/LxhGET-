@@ -238,7 +238,7 @@ const SAMPLE_ISSUE: IssueItem = {
   rev: 1,
   published_at: '2026-12-22T09:00:00Z',
   source_credit: '官方',
-  source_url: 'https://x.com/lxhcat',
+  source_url: 'https://example.com/art/dongzhi',
   subject_box: { x: 0.2, y: 0.2, w: 0.6, h: 0.6 },
   thumb: { url: '/assets/issues/2026-12-22-dongzhi/thumb.12345678.webp', w: 303, h: 640, mime: 'image/webp', size_bytes: 100, sha256: 'a'.repeat(64) },
   display: { url: '/assets/issues/2026-12-22-dongzhi/display.12345678.jpg', w: 1213, h: 2560, mime: 'image/jpeg', size_bytes: 500, sha256: 'b'.repeat(64) },

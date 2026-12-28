@@ -14,7 +14,7 @@
   - 若对方按中国 24 节气更新，保持 `"solar_terms"`；
   - 若对方不固定日期更新，改为 `"none"`（隐藏农历与节气文案，服务端不下发节气窗口，客户端默认走 `poll.idle_interval_hours` 定时检查，可在配置里调成 `12` 或 `24` 小时）。
 - `archive_all_years` / `year_grouping`：是否按年归档全部历史作品及分组口径（`"solar_term_year"` 或 `"calendar_year"`）。
-- `sources`：填入你关注的画师官方主页链接（供你的 Agent 或你自己巡检用）。
+- `sources`：可选填写你关注的内容源列表（若不想公开具体源地址，可留空 `[]` 并在仓库外私有目录单独维护）。
 - `source_default_credit` 与 `copyright_notice`：明确署名与版权归属。
 - `signing_cert_sha256` / `ios_shortcut_url`：准备好签名证书和 iCloud 快捷指令链接后再填，留空时页面会自动隐藏对应条目。
 
