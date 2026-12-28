@@ -3,6 +3,7 @@ import {
   buildRecentSolarSlots,
   buildYearSolarSlots,
   filterIssuesForYear,
+  formatGanzhiYear,
   formatLunarDateCst,
   getActiveYear,
   getCurrentSolarTermYear,
@@ -104,6 +105,11 @@ describe('annual 24 solar term slots, year grouping, and countdown', () => {
     expect(formatLunarDateCst(new Date('2025-07-25T12:00:00+08:00'))).toBe('乙巳年闰六月初一');
     expect(formatLunarDateCst(new Date('2026-02-26T12:00:00+08:00'))).toBe('丙午年正月初十');
     expect(formatLunarDateCst(new Date('2026-03-08T12:00:00+08:00'))).toBe('丙午年正月二十');
+    expect(formatGanzhiYear(2017)).toBe('丁酉年');
+    expect(formatGanzhiYear(2024)).toBe('甲辰年');
+    expect(formatGanzhiYear(2025)).toBe('乙巳年');
+    expect(formatGanzhiYear(2026)).toBe('丙午年');
+    expect(formatGanzhiYear(2027)).toBe('丁未年');
   });
 
   it('computes official solar-term year (Lichun -> next Dahan), builds active and historical slots, and preserves term_key across year switches', () => {

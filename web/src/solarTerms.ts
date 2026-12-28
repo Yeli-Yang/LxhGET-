@@ -118,6 +118,11 @@ function normalizeLunarMonthZh(rawMonth: string): string {
   return isLeap ? `闰${normalized}` : normalized;
 }
 
+export function formatGanzhiYear(year: number): string {
+  const idx = (((year - 4) % 60) + 60) % 60;
+  return `${HEAVENLY_STEMS[idx % 10]}${EARTHLY_BRANCHES[idx % 12]}年`;
+}
+
 /**
  * Formats any instant in Beijing time (UTC+8) into traditional Chinese lunar calendar text,
  * e.g. "丙午年冬月十六" or "乙巳年闰六月初一", with zero external dependencies.

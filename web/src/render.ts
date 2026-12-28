@@ -15,6 +15,7 @@ import {
   buildRecentSolarSlots,
   buildYearSolarSlots,
   filterIssuesForYear,
+  formatGanzhiYear,
   formatLunarDateCst,
   GallerySlot,
   getTodayCstIso,
@@ -498,11 +499,30 @@ export class AppShell {
     }
   }
 
+  private usesLunarYearLabels(): boolean {
+    return this.isSolarTermsMode() && this.getYearGrouping() === 'solar_term_year';
+  }
+
+  private formatYearTriggerLabel(year: number, entry?: ArchiveYearEntry | null): string {
+    if (this.usesLunarYearLabels()) {
+      return formatGanzhiYear(year);
+    }
+    return `${entry?.label ?? year} 年`;
+  }
+
+  private formatYearMenuLabel(entry: ArchiveYearEntry): string {
+    if (this.usesLunarYearLabels()) {
+      return `${formatGanzhiYear(entry.year)} · ${entry.label}`;
+    }
+    return `${entry.label} 年`;
+  }
+
   private formatSelectedYearLabel(): string {
-    if (this.loadingYear !== null) return `${this.loadingYear} 年…`;
+    if (this.loadingYear !== null) {
+      return `${this.formatYearTriggerLabel(this.loadingYear)}…`;
+    }
     if (this.selectedYear === null) return '近一年';
-    const matched = this.findArchiveYearEntry(this.selectedYear);
-    return matched ? `${matched.label} 年` : `${this.selectedYear} 年`;
+    return this.formatYearTriggerLabel(this.selectedYear, this.findArchiveYearEntry(this.selectedYear));
   }
 
   private syncYearDropdownUi(): void {
@@ -581,7 +601,7 @@ export class AppShell {
 
     addOption('近一年', '滚动一年', null);
     for (const entry of years) {
-      addOption(`${entry.label} 年`, `${entry.count} 期`, entry.year);
+      addOption(this.formatYearMenuLabel(entry), `${entry.count} 期`, entry.year);
     }
 
     menu.addEventListener('keydown', (ev) => {

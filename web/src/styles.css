@@ -378,7 +378,7 @@ body.modal-open {
   top: calc(100% + 8px);
   right: 0;
   z-index: 70;
-  min-width: 158px;
+  min-width: 184px;
   max-height: min(312px, 54dvh);
   overflow-y: auto;
   overscroll-behavior: contain;
