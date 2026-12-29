@@ -7,7 +7,7 @@ import {
   resetLiquidGlassTrackingForTests,
 } from '../liquidGlass';
 import { buildAndroidSubpage, buildIosSubpage } from '../pages';
-import { createBrandMark, parseHashRoute } from '../render';
+import { AppShell, createBrandMark, parseHashRoute } from '../render';
 import { closeArtworkViewer, openArtworkViewer } from '../viewer';
 
 interface MiniEl {
@@ -493,6 +493,12 @@ describe('web interactions, focus management, liquid glass caching, and fork bra
     const { body } = createMiniDom();
 
     expect(parseHashRoute('')).toEqual({ kind: 'home' });
+    expect(parseHashRoute('#/term/qiufen')).toEqual({ kind: 'home', termKey: 'qiufen' });
+    expect(parseHashRoute('#/term/qiufen/view/2026-09-23-qiufen')).toEqual({
+      kind: 'home',
+      termKey: 'qiufen',
+      viewIssueId: '2026-09-23-qiufen',
+    });
     expect(parseHashRoute('#/view/2026-12-22-dongzhi')).toEqual({
       kind: 'home',
       viewIssueId: '2026-12-22-dongzhi',
@@ -520,5 +526,292 @@ describe('web interactions, focus management, liquid glass caching, and fork bra
     // Coordinator closing via closeArtworkViewer(true) smoothly tears down the overlay
     closeArtworkViewer(true);
     expect(overlay.isConnected).toBe(false);
+  });
+
+  it('returns to default current solar term on second Back after closing viewer on another recent card', () => {
+    vi.useFakeTimers();
+    try {
+      const { makeEl, body, doc, win, windowListeners, rafQueue } = createMiniDom();
+
+      // Use real spring physics (prefersReduced = false) to verify multi-frame glides
+      // across intermediate cards never re-push #/term/... during Back-to-home!
+      let nowMs = 1000;
+      const flushRaf = (maxFrames = 120) => {
+        for (let i = 0; i < maxFrames && rafQueue.length > 0; i++) {
+          nowMs += 16;
+          const cb = rafQueue.shift() as unknown as (ts: number) => void;
+          cb(nowMs);
+        }
+      };
+
+      // Enhance DOM shim for full AppShell + simulated browser history stack
+      const historyStack = ['#/'];
+      let historyIdx = 0;
+      const fireHashChange = () => {
+        for (const fn of [...(windowListeners.hashchange ?? [])]) {
+          fn({});
+        }
+      };
+
+      const locationObj = {
+        pathname: '/',
+        search: '',
+        get hash() {
+          return historyStack[historyIdx];
+        },
+        set hash(val: string) {
+          if (val === historyStack[historyIdx]) return;
+          historyStack.splice(historyIdx + 1);
+          historyStack.push(val);
+          historyIdx = historyStack.length - 1;
+          fireHashChange();
+        },
+      };
+      const historyObj = {
+        replaceState: (_state: unknown, _title: string, url?: string | URL | null) => {
+          const s = String(url ?? '');
+          const hashIdx = s.indexOf('#');
+          historyStack[historyIdx] = hashIdx >= 0 ? s.slice(hashIdx) : '';
+        },
+        back: () => {
+          if (historyIdx > 0) {
+            historyIdx -= 1;
+            fireHashChange();
+          }
+        },
+        forward: () => {
+          if (historyIdx < historyStack.length - 1) {
+            historyIdx += 1;
+            fireHashChange();
+          }
+        },
+      };
+
+      Object.assign(win, {
+        matchMedia: () => ({ matches: false }),
+        location: locationObj,
+        history: historyObj,
+        setTimeout: (fn: () => void, delay?: number) => globalThis.setTimeout(fn, delay),
+        clearTimeout: (id: number) => globalThis.clearTimeout(id),
+        setInterval: () => 1,
+        clearInterval: () => {},
+      });
+
+      const docEl = makeEl('html');
+      const enhanceNode = (n: MiniEl) => {
+        const ext = n as MiniEl & {
+          dataset: Record<string, string>;
+          draggable: boolean;
+          decoding: string;
+          complete: boolean;
+          naturalWidth: number;
+          clientWidth: number;
+          clientHeight: number;
+          hidden: boolean;
+          querySelector: (sel: string) => MiniEl | null;
+          setPointerCapture: () => void;
+          releasePointerCapture: () => void;
+        };
+        ext.dataset = {};
+        ext.draggable = false;
+        ext.decoding = 'async';
+        ext.complete = true;
+        ext.naturalWidth = 640;
+        ext.clientWidth = 390;
+        ext.clientHeight = 520;
+        ext.hidden = false;
+        let textVal = ext.textContent;
+        Object.defineProperty(ext, 'textContent', {
+          get: () => textVal,
+          set: (v: string) => {
+            textVal = v;
+            if (v === '') {
+              ext.children.length = 0;
+            }
+          },
+          configurable: true,
+        });
+        ext.setPointerCapture = () => {};
+        ext.releasePointerCapture = () => {};
+        const matchesSel = (cand: MiniEl, sel: string) => {
+          if (sel.startsWith('.')) {
+            const cls = sel.slice(1);
+            return cand.className.split(/\s+/).includes(cls) || cand.classList.contains(cls);
+          }
+          return cand.tagName === sel.toUpperCase();
+        };
+        ext.querySelector = (sel: string) => {
+          const stack = [...candChildren(ext)];
+          while (stack.length) {
+            const cur = stack.shift()!;
+            if (matchesSel(cur, sel)) return cur;
+            stack.push(...candChildren(cur));
+          }
+          return null;
+        };
+        ext.querySelectorAll = (sel: string) => {
+          const out: MiniEl[] = [];
+          const walk = (cur: MiniEl) => {
+            for (const ch of cur.children) {
+              if (matchesSel(ch, sel)) out.push(ch);
+              walk(ch);
+            }
+          };
+          walk(ext);
+          return out;
+        };
+        return ext;
+      };
+      const candChildren = (n: MiniEl) => n.children;
+
+      const origCreate = doc.createElement;
+      doc.createElement = ((tag: string) => enhanceNode(origCreate(tag))) as typeof doc.createElement;
+      Object.assign(doc, {
+        documentElement: enhanceNode(docEl),
+        title: '',
+      });
+      if (typeof globalThis.Image === 'undefined') {
+        Object.defineProperty(globalThis, 'Image', {
+          value: class {
+            decoding = 'async';
+            onload: (() => void) | null = null;
+            src = '';
+          },
+          configurable: true,
+          writable: true,
+        });
+      }
+
+      const qiufenIssue: IssueItem = {
+        ...SAMPLE_ISSUE,
+        id: '2026-09-23-qiufen',
+        date: '2026-09-23',
+        title: '秋分',
+        tags: { term_key: 'qiufen' },
+      };
+      const daxueIssue: IssueItem = {
+        ...SAMPLE_ISSUE,
+        id: '2026-12-07-daxue',
+        date: '2026-12-07',
+        title: '大雪',
+        tags: { term_key: 'daxue' },
+      };
+      const manifest: Manifest = {
+        schema_version: 1,
+        generated_at: '2026-12-22T09:00:00Z',
+        site_url: 'https://lxh.yeliyang.cn',
+        latest_issue_id: SAMPLE_ISSUE.id,
+        next_expected: null,
+        notice: null,
+        app_release: null,
+        archive_years: [
+          { year: 2026, label: '2026', count: 3, url: '/v1/years/2026.json', sha256: 'd'.repeat(64) },
+          { year: 2025, label: '2025', count: 1, url: '/v1/years/2025.json', sha256: 'e'.repeat(64) },
+        ],
+        issues: [SAMPLE_ISSUE, daxueIssue, qiufenIssue],
+      };
+
+      const root = enhanceNode(makeEl('div'));
+      new AppShell(
+        root as unknown as HTMLElement,
+        makeSampleConfig(),
+        manifest,
+        null,
+        () => {},
+        false,
+      );
+
+      const getTitle = () => root.querySelector('.active-title')?.textContent;
+      const getPrevBtn = () => root.querySelectorAll('.caption-arrow')[0] as MiniEl;
+      const getNextBtn = () => root.querySelectorAll('.caption-arrow')[1] as MiniEl;
+
+      // Depth 0: default landing centered on current latest term (冬至)
+      expect(locationObj.hash).toBe('#/');
+      expect(historyStack).toEqual(['#/']);
+      expect(getTitle()).toBe('冬至');
+
+      // Step backward 6 terms to 秋分 (crossing 大雪/小雪/立冬/霜降/寒露) -> strictly 1 Depth-1 entry
+      for (let i = 0; i < 6; i++) {
+        getPrevBtn().listeners.click[0]({});
+      }
+      flushRaf();
+      vi.advanceTimersByTime(200);
+      expect(getTitle()).toBe('秋分');
+      expect(locationObj.hash).toBe('#/term/qiufen');
+      expect(historyStack).toEqual(['#/', '#/term/qiufen']);
+
+      // Tap center card (秋分) to open zoom viewer -> Depth 2
+      const stageEl = root.querySelector('.carousel-stage')!;
+      const centerCard = stageEl.children[0].children.find((c) => c.classList.contains('is-center'))!;
+      centerCard.closest = () => centerCard;
+      const downEv = {
+        button: 0,
+        pointerType: 'touch',
+        pointerId: 10,
+        clientX: 195,
+        target: centerCard,
+      };
+      for (const fn of stageEl.listeners.pointerdown ?? []) fn(downEv);
+      const upEv = {
+        type: 'pointerup',
+        pointerType: 'touch',
+        pointerId: 10,
+        clientX: 195,
+        target: centerCard,
+      };
+      for (const fn of stageEl.listeners.pointerup ?? []) fn(upEv);
+
+      expect(locationObj.hash).toBe('#/term/qiufen/view/2026-09-23-qiufen');
+      expect(historyStack).toEqual(['#/', '#/term/qiufen', '#/term/qiufen/view/2026-09-23-qiufen']);
+      expect(body.children.find((c) => c.className === 'zoom-overlay')?.isConnected).toBe(true);
+
+      // Back #1: closes viewer smoothly, stays on 秋分 (#/term/qiufen)
+      historyObj.back();
+      vi.advanceTimersByTime(300);
+      expect(locationObj.hash).toBe('#/term/qiufen');
+      expect(body.children.find((c) => c.className === 'zoom-overlay' && c.isConnected)).toBeUndefined();
+      expect(getTitle()).toBe('秋分');
+
+      // Back #2: pops to #/ and spring-glides across 6 intermediate cards back to 冬至 without re-pushing!
+      historyObj.back();
+      flushRaf();
+      vi.advanceTimersByTime(300);
+      expect(locationObj.hash).toBe('#/');
+      expect(getTitle()).toBe('冬至');
+      expect(historyIdx).toBe(0);
+
+      // Manual step to 大雪 then manual step back to 冬至 settles cleanly to #/
+      getPrevBtn().listeners.click[0]({});
+      flushRaf();
+      vi.advanceTimersByTime(200);
+      expect(getTitle()).toBe('大雪');
+      expect(locationObj.hash).toBe('#/term/daxue');
+      expect(historyStack.slice(0, historyIdx + 1)).toEqual(['#/', '#/term/daxue']);
+
+      getNextBtn().listeners.click[0]({});
+      flushRaf();
+      vi.advanceTimersByTime(300);
+      expect(getTitle()).toBe('冬至');
+      expect(locationObj.hash).toBe('#/');
+      expect(historyIdx).toBe(0);
+
+      // Transition from #/term/daxue -> #/ios uses replaceState so Back returns directly to #/
+      getPrevBtn().listeners.click[0]({});
+      flushRaf();
+      vi.advanceTimersByTime(200);
+      expect(locationObj.hash).toBe('#/term/daxue');
+      const iosLink = root.querySelectorAll('a').find((a) => a.href === '#/ios')!;
+      iosLink.listeners.click[0]({ preventDefault: () => {} });
+      expect(locationObj.hash).toBe('#/ios');
+      expect(historyStack.slice(0, historyIdx + 1)).toEqual(['#/', '#/ios']);
+
+      historyObj.back();
+      flushRaf();
+      expect(locationObj.hash).toBe('#/');
+      expect(getTitle()).toBe('冬至');
+      expect(historyIdx).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
