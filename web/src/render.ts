@@ -65,10 +65,14 @@ function parseCurrentRoute(): ParsedRoute {
   return { kind: 'home' };
 }
 
-function navigateToHash(targetHash: string): void {
-  if (window.location.hash !== targetHash) {
-    window.location.hash = targetHash;
+function navigateToHash(targetHash: string, replace = false): void {
+  if (window.location.hash === targetHash) return;
+  if (replace && typeof window.history?.replaceState === 'function') {
+    const base = `${window.location.pathname}${window.location.search}`;
+    window.history.replaceState(null, '', `${base}${targetHash}`);
+    return;
   }
+  window.location.hash = targetHash;
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -183,6 +187,8 @@ export class AppShell {
   private yearSwitchError: string | null = null;
   private yearMenuOpen = false;
   private switchRequestId = 0;
+  private historyHasHomeBelow = false;
+  private lastRouteKind: ParsedRoute['kind'] = 'home';
 
   constructor(
     private readonly root: HTMLElement,
@@ -320,8 +326,43 @@ export class AppShell {
     return this.manifest?.archive_years.find((y) => y.year === year) ?? null;
   }
 
+  private navigateSubroute(targetHash: string): void {
+    const current = parseCurrentRoute();
+    if (current.kind === 'home') {
+      this.historyHasHomeBelow = true;
+      navigateToHash(targetHash, false);
+    } else {
+      navigateToHash(targetHash, true);
+      this.onHashChange();
+    }
+  }
+
+  private returnToHomeRoute(): void {
+    this.selectedYear = null;
+    this.loadedYearArchive = null;
+    this.loadingYear = null;
+    this.yearSwitchError = null;
+    this.activeSlotIndex = null;
+    this.activeTermKey = null;
+
+    if (this.historyHasHomeBelow && typeof window.history?.back === 'function') {
+      this.historyHasHomeBelow = false;
+      window.history.back();
+      return;
+    }
+
+    if (window.location.hash !== '#/' && window.location.hash !== '') {
+      navigateToHash('#/', true);
+    }
+    this.lastRouteKind = 'home';
+    this.render();
+  }
+
   private syncFromRoute(triggerLoad: boolean): void {
     const route = parseCurrentRoute();
+    const prevKind = this.lastRouteKind;
+    this.lastRouteKind = route.kind;
+
     if (route.kind === 'year') {
       if (!this.manifest) {
         this.selectedYear = route.year;
@@ -353,7 +394,8 @@ export class AppShell {
         this.loadingYear = null;
       }
     } else if (route.kind === 'home') {
-      if (this.selectedYear !== null) {
+      this.historyHasHomeBelow = false;
+      if (this.selectedYear !== null || prevKind !== 'home') {
         this.selectedYear = null;
         this.loadedYearArchive = null;
         this.loadingYear = null;
@@ -393,30 +435,14 @@ export class AppShell {
       return;
     }
 
-    this.selectedYear = null;
-    this.loadedYearArchive = null;
-    if (window.location.hash !== '#/' && window.location.hash !== '') {
-      navigateToHash('#/');
-    } else {
-      this.render();
-    }
+    this.returnToHomeRoute();
   }
 
   private selectYearView(year: number | null): void {
     this.setYearMenuOpen(false);
     if (year === null) {
       this.switchRequestId++;
-      this.loadingYear = null;
-      this.yearSwitchError = null;
-      this.selectedYear = null;
-      this.loadedYearArchive = null;
-      this.activeSlotIndex = null;
-      this.activeTermKey = null;
-      if (window.location.hash !== '#/' && window.location.hash !== '') {
-        navigateToHash('#/');
-      } else {
-        this.render();
-      }
+      this.returnToHomeRoute();
       return;
     }
 
@@ -424,10 +450,22 @@ export class AppShell {
     if (!entry) return;
     this.yearSwitchError = null;
     const targetHash = `#/year/${year}`;
-    if (window.location.hash !== targetHash) {
-      navigateToHash(targetHash);
-      return;
+    const currentRoute = parseCurrentRoute();
+
+    // Push only ONE history entry above home so pressing Back from ANY year
+    // always jumps directly back to the default home view instead of stepping
+    // through every previously selected year one by one.
+    if (currentRoute.kind === 'home') {
+      this.historyHasHomeBelow = true;
+      if (window.location.hash !== targetHash) {
+        navigateToHash(targetHash, false);
+        return;
+      }
+    } else if (window.location.hash !== targetHash) {
+      navigateToHash(targetHash, true);
     }
+
+    this.lastRouteKind = 'year';
     this.selectedYear = year;
     this.activeSlotIndex = null;
     if (this.hasCompleteLocalYearIssues(year)) {
@@ -1029,7 +1067,7 @@ export class AppShell {
       apkGuideBtn.setAttribute('aria-label', '下载 Android 安装包');
       apkGuideBtn.addEventListener('click', (ev) => {
         ev.preventDefault();
-        navigateToHash('#/android');
+        this.navigateSubroute('#/android');
       });
       btnRow.append(apkGuideBtn);
     }
@@ -1039,7 +1077,7 @@ export class AppShell {
     iosBtn.setAttribute('aria-label', '查看 iPhone 快捷指令指南');
     iosBtn.addEventListener('click', (ev) => {
       ev.preventDefault();
-      navigateToHash('#/ios');
+      this.navigateSubroute('#/ios');
     });
     btnRow.append(iosBtn);
     dock.append(btnRow);
@@ -1069,7 +1107,7 @@ export class AppShell {
     androidLink.href = '#/android';
     androidLink.addEventListener('click', (ev) => {
       ev.preventDefault();
-      navigateToHash('#/android');
+      this.navigateSubroute('#/android');
     });
     links.append(androidLink);
 
