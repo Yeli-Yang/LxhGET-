@@ -252,7 +252,49 @@ export function mountCircularGallery(
   let dragStartX = 0;
   let dragStartPos = 0;
   let downLogicalIndex: number | null = null;
+  let disarmGhostClick: (() => void) | null = null;
   const history: Array<{ x: number; t: number }> = [];
+
+  /**
+   * On mobile touchscreens, opening a full-screen modal synchronously inside `pointerup`
+   * causes the browser's trailing synthesized `click` event (~10-300ms later) to hit the
+   * newly mounted `.zoom-img` right under the finger, immediately toggling `is-magnified`
+   * and hiding the info dock/close button. Absorb that single trailing click while disarming
+   * immediately upon any genuinely new `pointerdown` or `keydown`.
+   */
+  function armGhostClickGuard(): void {
+    disarmGhostClick?.();
+    if (typeof window === 'undefined') return;
+    let active = true;
+    let timerId = 0;
+    const disarm = () => {
+      if (!active) return;
+      active = false;
+      if (disarmGhostClick === disarm) disarmGhostClick = null;
+      if (timerId && typeof window.clearTimeout === 'function') {
+        window.clearTimeout(timerId);
+      }
+      window.removeEventListener('click', swallowClick, true);
+      window.removeEventListener('pointerdown', disarm, true);
+      window.removeEventListener('keydown', disarm, true);
+    };
+    const swallowClick = (clickEv: Event) => {
+      if (!active) return;
+      clickEv.preventDefault();
+      clickEv.stopPropagation();
+      if (typeof clickEv.stopImmediatePropagation === 'function') {
+        clickEv.stopImmediatePropagation();
+      }
+      disarm();
+    };
+    disarmGhostClick = disarm;
+    window.addEventListener('click', swallowClick, true);
+    window.addEventListener('pointerdown', disarm, true);
+    window.addEventListener('keydown', disarm, true);
+    if (typeof window.setTimeout === 'function') {
+      timerId = window.setTimeout(disarm, 450);
+    }
+  }
 
   const referenceAspect = resolveReferenceAspect(items);
   const altSuffix = opts.cadence === 'none' ? '作品图' : '节气图';
@@ -673,6 +715,12 @@ export function mountCircularGallery(
       // ignore
     }
 
+    if (ev.type === 'pointercancel') {
+      target = Math.round(position);
+      ensureRunning();
+      return;
+    }
+
     if (!dragMoved) {
       const baseIndex = Math.round(position);
       if (downLogicalIndex !== null && downLogicalIndex !== baseIndex && count > 1) {
@@ -686,6 +734,7 @@ export function mountCircularGallery(
         if (item.issue) {
           const centerSlot = slots.find((s) => s.logicalIndex === baseIndex) ?? slots[0];
           const sourceImg = getBestLoadedImg(centerSlot) ?? centerSlot.thumbImg;
+          armGhostClickGuard();
           opts.onSelectCenter(item.issue, sourceImg);
         }
       }
@@ -785,6 +834,7 @@ export function mountCircularGallery(
     step,
     jumpTo,
     destroy: () => {
+      disarmGhostClick?.();
       if (rafId) cancelAnimationFrame(rafId);
       if (layoutRafId) cancelAnimationFrame(layoutRafId);
       if (idlePreloadId && typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {

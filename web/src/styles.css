@@ -1565,7 +1565,7 @@ body.modal-open {
 /* Tablet/narrow zoom viewer: stack artwork full-height above compact glass dock */
 @media (max-width: 767px) {
   .zoom-overlay {
-    padding: 12px 14px;
+    padding: max(12px, env(safe-area-inset-top)) 14px max(12px, env(safe-area-inset-bottom));
     align-items: stretch;
   }
 

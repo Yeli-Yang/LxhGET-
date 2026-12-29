@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { IssueItem, Manifest } from '../api';
+import { mountCircularGallery } from '../carousel';
 import type { ProjectConfig } from '../config';
 import {
   installLiquidGlassPointerTracking,
@@ -45,6 +46,7 @@ interface MiniEl {
   append: (...nodes: MiniEl[]) => void;
   setAttribute: (k: string, v: string) => void;
   getAttribute: (k: string) => string | null;
+  removeAttribute: (k: string) => void;
   addEventListener: (type: string, fn: (ev: unknown) => void) => void;
   removeEventListener: (type: string, fn: (ev: unknown) => void) => void;
   querySelectorAll: (sel: string) => MiniEl[];
@@ -103,6 +105,9 @@ function createMiniDom() {
         attrs[k] = v;
       },
       getAttribute: (k) => (k in attrs ? attrs[k] : null),
+      removeAttribute: (k) => {
+        delete attrs[k];
+      },
       addEventListener: (type, fn) => {
         (listeners[type] ??= []).push(fn);
       },
@@ -171,8 +176,10 @@ function createMiniDom() {
 
   const win = {
     matchMedia: () => ({ matches: true }),
-    setTimeout: (fn: () => void) => {
-      fn();
+    setTimeout: (fn: () => void, delay?: number) => {
+      if (!delay || delay <= 300) {
+        fn();
+      }
       return 1;
     },
     clearTimeout: () => {},
@@ -369,5 +376,116 @@ describe('web interactions, focus management, liquid glass caching, and fork bra
 
     const iosPage = buildIosSubpage(makeSampleConfig({ cadence: 'solar_terms' }), () => {}) as unknown as MiniEl;
     expect(iosPage.children[0].children[0].textContent).toBe('返回节气画廊');
+  });
+
+  it('absorbs mobile ghost click after pointerup card tap while allowing subsequent taps and ignoring pointercancel', () => {
+    const { makeEl, body, windowListeners } = createMiniDom();
+    const stageEl = makeEl('div') as MiniEl & {
+      clientWidth: number;
+      clientHeight: number;
+      dataset: Record<string, string>;
+      setPointerCapture: () => void;
+      releasePointerCapture: () => void;
+    };
+    stageEl.clientWidth = 390;
+    stageEl.clientHeight = 520;
+    stageEl.dataset = {};
+    stageEl.setPointerCapture = () => {};
+    stageEl.releasePointerCapture = () => {};
+
+    // Provide minimal dataset/style fields needed by carousel cards in this DOM shim
+    const origCreate = globalThis.document.createElement;
+    globalThis.document.createElement = ((tag: string) => {
+      const el = origCreate(tag) as unknown as MiniEl & {
+        dataset: Record<string, string>;
+        draggable: boolean;
+        decoding: string;
+        complete: boolean;
+        naturalWidth: number;
+      };
+      el.dataset = {};
+      el.draggable = false;
+      el.decoding = 'async';
+      el.complete = true;
+      el.naturalWidth = 640;
+      return el;
+    }) as typeof document.createElement;
+    if (typeof globalThis.Image === 'undefined') {
+      Object.defineProperty(globalThis, 'Image', {
+        value: class {
+          decoding = 'async';
+          onload: (() => void) | null = null;
+          src = '';
+        },
+        configurable: true,
+        writable: true,
+      });
+    }
+
+    const handle = mountCircularGallery(
+      stageEl as unknown as HTMLElement,
+      [
+        {
+          key: 'dongzhi',
+          title: '冬至',
+          date: '2026-12-22',
+          status: 'published',
+          daysUntil: 0,
+          issue: SAMPLE_ISSUE,
+          termIndex: 22,
+        },
+      ],
+      {
+        initialIndex: 0,
+        cadence: 'solar_terms',
+        onActiveChange: () => {},
+        onSelectCenter: (issue, imgEl) => openArtworkViewer(issue, imgEl),
+      },
+    );
+
+    const card = stageEl.children[0].children[0];
+    card.closest = () => card;
+
+    // 1. pointercancel must NOT open the viewer
+    stageEl.listeners.pointerdown[0]({ button: 0, pointerType: 'touch', pointerId: 1, clientX: 195, target: card });
+    stageEl.listeners.pointercancel[0]({ type: 'pointercancel', pointerType: 'touch', pointerId: 1, clientX: 195, target: card });
+    expect(body.children.find((c) => c.className === 'zoom-overlay')).toBeUndefined();
+
+    // 2. Touch tap (pointerdown -> pointerup) opens viewer and arms ghost-click absorber
+    stageEl.listeners.pointerdown[0]({ button: 0, pointerType: 'touch', pointerId: 2, clientX: 195, target: card });
+    stageEl.listeners.pointerup[0]({ type: 'pointerup', pointerType: 'touch', pointerId: 2, clientX: 195, target: card });
+
+    const overlay = body.children.find((c) => c.className === 'zoom-overlay');
+    expect(overlay).toBeDefined();
+    expect(overlay!.classList.contains('is-magnified')).toBe(false);
+
+    // 3. Browser's trailing synthesized click is swallowed in capture phase before reaching .zoom-img
+    let stopped = false;
+    let prevented = false;
+    const ghostClick = {
+      preventDefault: () => {
+        prevented = true;
+      },
+      stopPropagation: () => {
+        stopped = true;
+      },
+      stopImmediatePropagation: () => {
+        stopped = true;
+      },
+    };
+    for (const fn of [...(windowListeners.click ?? [])]) {
+      fn(ghostClick);
+    }
+    expect(prevented).toBe(true);
+    expect(stopped).toBe(true);
+    expect(windowListeners.click ?? []).toHaveLength(0);
+    expect(overlay!.classList.contains('is-magnified')).toBe(false);
+
+    // 4. Subsequent genuine user tap fires pointerdown then click on .zoom-img -> toggles magnified normally
+    const zoomImg = overlay!.children[1].children[0].children[0];
+    zoomImg.listeners.click[0]({ stopPropagation: () => {} });
+    expect(overlay!.classList.contains('is-magnified')).toBe(true);
+
+    handle.destroy();
   });
 });
