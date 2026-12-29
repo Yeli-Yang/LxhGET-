@@ -7,7 +7,7 @@ import {
   resetLiquidGlassTrackingForTests,
 } from '../liquidGlass';
 import { buildAndroidSubpage, buildIosSubpage } from '../pages';
-import { createBrandMark } from '../render';
+import { createBrandMark, parseHashRoute } from '../render';
 import { closeArtworkViewer, openArtworkViewer } from '../viewer';
 
 interface MiniEl {
@@ -489,50 +489,36 @@ describe('web interactions, focus management, liquid glass caching, and fork bra
     handle.destroy();
   });
 
-  it('closes artwork zoom viewer on mobile/browser Back (popstate) and cleans up history on UI close', () => {
-    const { body, win, windowListeners } = createMiniDom();
-    const stack: Array<{ state: unknown; url: string }> = [{ state: null, url: 'https://lxh.yeliyang.cn/#/' }];
-    const historyMock = {
-      get state() {
-        return stack[stack.length - 1].state;
-      },
-      pushState: (state: unknown, _title: string, url?: string) => {
-        stack.push({ state, url: url ?? stack[stack.length - 1].url });
-      },
-      replaceState: (state: unknown, _title: string, url?: string) => {
-        stack[stack.length - 1] = { state, url: url ?? stack[stack.length - 1].url };
-      },
-      back: () => {
-        if (stack.length > 1) {
-          stack.pop();
-          for (const fn of [...(windowListeners.popstate ?? [])]) {
-            fn({});
-          }
-        }
-      },
-    };
-    Object.assign(win, {
-      location: { href: 'https://lxh.yeliyang.cn/#/', hash: '#/', pathname: '/', search: '' },
-      history: historyMock,
+  it('routes artwork viewer open/close through real hash routes and onRequestClose for identical Back behavior', () => {
+    const { body } = createMiniDom();
+
+    expect(parseHashRoute('')).toEqual({ kind: 'home' });
+    expect(parseHashRoute('#/view/2026-12-22-dongzhi')).toEqual({
+      kind: 'home',
+      viewIssueId: '2026-12-22-dongzhi',
+    });
+    expect(parseHashRoute('#/year/2025')).toEqual({ kind: 'year', year: 2025 });
+    expect(parseHashRoute('#/year/2025/view/2025-12-21-dongzhi')).toEqual({
+      kind: 'year',
+      year: 2025,
+      viewIssueId: '2025-12-21-dongzhi',
     });
 
-    // 1. Opening viewer pushes a single temporary viewer entry
-    openArtworkViewer(SAMPLE_ISSUE, null);
-    expect(stack).toHaveLength(2);
-    expect((historyMock.state as Record<string, unknown>).__lxhViewer).toBeTruthy();
-
-    // 2. Hardware/browser Back pops that entry and closes the viewer without leaving the page
-    historyMock.back();
-    expect(stack).toHaveLength(1);
-    expect(body.children.find((c) => c.className === 'zoom-overlay')?.isConnected).toBe(false);
-
-    // 3. Re-opening and closing via UI Close button also pops the temporary entry cleanly
-    openArtworkViewer(SAMPLE_ISSUE, null);
-    expect(stack).toHaveLength(2);
-    const activeOverlay = body.children.filter((c) => c.className === 'zoom-overlay').at(-1)!;
-    const closeBtn = activeOverlay.querySelectorAll('button').find((b) => b.className === 'zoom-close')!;
+    // When AppShell supplies onRequestClose, UI Close delegates cleanly to the hash/history coordinator
+    let closeRequests = 0;
+    openArtworkViewer(SAMPLE_ISSUE, null, {
+      onRequestClose: () => {
+        closeRequests++;
+      },
+    });
+    const overlay = body.children.filter((c) => c.className === 'zoom-overlay').at(-1)!;
+    const closeBtn = overlay.querySelectorAll('button').find((b) => b.className === 'zoom-close')!;
     closeBtn.listeners.click[0]({});
-    expect(stack).toHaveLength(1);
-    expect(activeOverlay.isConnected).toBe(false);
+    expect(closeRequests).toBe(1);
+    expect(overlay.isConnected).toBe(true); // stays open until coordinator drives hashchange -> closeArtworkViewer(true)
+
+    // Coordinator closing via closeArtworkViewer(true) smoothly tears down the overlay
+    closeArtworkViewer(true);
+    expect(overlay.isConnected).toBe(false);
   });
 });

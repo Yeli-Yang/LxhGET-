@@ -1,27 +1,23 @@
 import { formatBytes, IssueItem } from './api';
 
-let activeViewerCleanup: (() => void) | null = null;
-let viewerTokenSeq = 0;
+let activeViewerCleanup: ((animate?: boolean) => void) | null = null;
 
-function readViewerToken(state: unknown): string | null {
-  if (!state || typeof state !== 'object') return null;
-  const val = (state as Record<string, unknown>).__lxhViewer;
-  return typeof val === 'string' ? val : null;
+export interface ArtworkViewerOptions {
+  /**
+   * Optional coordinator callback invoked when the user requests closing via UI
+   * (Close button, backdrop tap, or Escape). Allows hash-routed shells to drive
+   * closing through the exact same `history.back()` / `hashchange` path as mobile
+   * swipe-back and browser Back.
+   */
+  onRequestClose?: () => void;
 }
 
-function stripViewerToken(state: unknown): Record<string, unknown> | null {
-  if (!state || typeof state !== 'object') return null;
-  const copy = { ...(state as Record<string, unknown>) };
-  delete copy.__lxhViewer;
-  return Object.keys(copy).length > 0 ? copy : null;
-}
-
-/** Immediately closes any open artwork zoom viewer cleanly (used when resetting to home). */
-export function closeArtworkViewer(): void {
+/** Closes any open artwork zoom viewer (immediately by default, or smoothly when `animate = true`). */
+export function closeArtworkViewer(animate = false): void {
   if (activeViewerCleanup) {
     const fn = activeViewerCleanup;
     activeViewerCleanup = null;
-    fn();
+    fn(animate);
     return;
   }
   const existing = document.querySelector('.zoom-overlay');
@@ -37,8 +33,9 @@ export function closeArtworkViewer(): void {
 export function openArtworkViewer(
   issue: IssueItem,
   sourceImgEl: HTMLImageElement | null,
+  options?: ArtworkViewerOptions,
 ): void {
-  closeArtworkViewer();
+  closeArtworkViewer(false);
 
   const triggerEl =
     document.activeElement &&
@@ -149,24 +146,6 @@ export function openArtworkViewer(
   document.body.append(overlay);
   document.body.classList.add('modal-open');
 
-  // Integrate with browser / mobile hardware Back button so pressing Back closes
-  // the artwork viewer cleanly instead of navigating away from the gallery.
-  const viewerToken = `lxh_viewer_${++viewerTokenSeq}`;
-  let hasHistoryEntry = false;
-  if (typeof window.history?.pushState === 'function') {
-    try {
-      const baseState =
-        window.history.state && typeof window.history.state === 'object'
-          ? { ...(window.history.state as Record<string, unknown>) }
-          : {};
-      baseState.__lxhViewer = viewerToken;
-      window.history.pushState(baseState, '', window.location?.href);
-      hasHistoryEntry = true;
-    } catch {
-      hasHistoryEntry = false;
-    }
-  }
-
   // FLIP enter animation from clicked card rect
   let closing = false;
   if (sourceRect && !prefersReduced) {
@@ -200,66 +179,22 @@ export function openArtworkViewer(
     }
   }
 
-  function onPopState(): void {
-    if (closing) return;
-    if (readViewerToken(window.history?.state) !== viewerToken) {
-      hasHistoryEntry = false;
-      close(true);
-    }
-  }
-
   function destroyImmediately(): void {
     if (closing) return;
     closing = true;
     activeViewerCleanup = null;
     window.removeEventListener('keydown', onKeyDown);
-    window.removeEventListener('popstate', onPopState);
-    if (
-      hasHistoryEntry &&
-      readViewerToken(window.history?.state) === viewerToken &&
-      typeof window.history?.replaceState === 'function'
-    ) {
-      hasHistoryEntry = false;
-      try {
-        window.history.replaceState(
-          stripViewerToken(window.history.state),
-          '',
-          window.location?.href,
-        );
-      } catch {
-        // ignore
-      }
-    }
     overlay.remove();
     document.body.classList.remove('modal-open');
     restoreFocus();
   }
 
-  activeViewerCleanup = destroyImmediately;
-
-  function close(fromHistory = false): void {
+  function closeAnimated(): void {
     if (closing) return;
     closing = true;
     activeViewerCleanup = null;
     window.removeEventListener('keydown', onKeyDown);
-    window.removeEventListener('popstate', onPopState);
     overlay.classList.remove('is-magnified');
-
-    if (
-      !fromHistory &&
-      hasHistoryEntry &&
-      readViewerToken(window.history?.state) === viewerToken &&
-      typeof window.history?.back === 'function'
-    ) {
-      hasHistoryEntry = false;
-      try {
-        window.history.back();
-      } catch {
-        // ignore
-      }
-    } else {
-      hasHistoryEntry = false;
-    }
 
     const liveSourceRect = sourceImgEl?.getBoundingClientRect() ?? sourceRect;
     const targetRect = img.getBoundingClientRect();
@@ -288,10 +223,27 @@ export function openArtworkViewer(
     );
   }
 
+  activeViewerCleanup = (animate = false) => {
+    if (animate) {
+      closeAnimated();
+    } else {
+      destroyImmediately();
+    }
+  };
+
+  function requestClose(): void {
+    if (closing) return;
+    if (options?.onRequestClose) {
+      options.onRequestClose();
+      return;
+    }
+    closeAnimated();
+  }
+
   function onKeyDown(ev: KeyboardEvent): void {
     if (ev.key === 'Escape') {
       ev.preventDefault();
-      close(false);
+      requestClose();
       return;
     }
     if (ev.key === 'Tab') {
@@ -319,12 +271,11 @@ export function openArtworkViewer(
     }
   }
 
-  backdrop.addEventListener('click', () => close(false));
-  closeBtn.addEventListener('click', () => close(false));
+  backdrop.addEventListener('click', requestClose);
+  closeBtn.addEventListener('click', requestClose);
   stage.addEventListener('click', (ev) => {
-    if (ev.target === stage) close(false);
+    if (ev.target === stage) requestClose();
   });
   window.addEventListener('keydown', onKeyDown);
-  window.addEventListener('popstate', onPopState);
   closeBtn.focus();
 }

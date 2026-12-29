@@ -3,6 +3,7 @@ import {
   fetchYearArchive,
   getCachedYearArchive,
   getFriendlyApkFilename,
+  IssueItem,
   Manifest,
   safeExternalUrl,
   YearArchive,
@@ -36,9 +37,9 @@ import {
 import { detectInAppBrowser, isIosUserAgent } from './ua';
 import { closeArtworkViewer, openArtworkViewer } from './viewer';
 
-type ParsedRoute =
-  | { kind: 'home' }
-  | { kind: 'year'; year: number }
+export type ParsedRoute =
+  | { kind: 'home'; viewIssueId?: string }
+  | { kind: 'year'; year: number; viewIssueId?: string }
   | { kind: 'android' }
   | { kind: 'ios' };
 
@@ -53,16 +54,31 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-function parseCurrentRoute(): ParsedRoute {
-  const hash = window.location.hash.replace(/^#\/?/, '').trim().toLowerCase();
+export function parseHashRoute(rawHash: string): ParsedRoute {
+  const hash = rawHash.replace(/^#\/?/, '').trim().toLowerCase();
   if (hash === 'android') return { kind: 'android' };
   if (hash === 'ios') return { kind: 'ios' };
+  const homeViewMatch = hash.match(/^view\/([a-z0-9][a-z0-9-]{2,63})$/);
+  if (homeViewMatch) {
+    return { kind: 'home', viewIssueId: homeViewMatch[1] };
+  }
+  const yearViewMatch = hash.match(/^year\/(\d{4})\/view\/([a-z0-9][a-z0-9-]{2,63})$/);
+  if (yearViewMatch) {
+    const yr = Number(yearViewMatch[1]);
+    if (yr >= 1900 && yr <= 2200) {
+      return { kind: 'year', year: yr, viewIssueId: yearViewMatch[2] };
+    }
+  }
   const yearMatch = hash.match(/^year\/(\d{4})$/);
   if (yearMatch) {
     const yr = Number(yearMatch[1]);
     if (yr >= 1900 && yr <= 2200) return { kind: 'year', year: yr };
   }
   return { kind: 'home' };
+}
+
+function parseCurrentRoute(): ParsedRoute {
+  return parseHashRoute(window.location.hash);
 }
 
 function navigateToHash(targetHash: string, replace = false): void {
@@ -189,6 +205,8 @@ export class AppShell {
   private switchRequestId = 0;
   private historyHasHomeBelow = false;
   private lastRouteKind: ParsedRoute['kind'] = 'home';
+  private activeViewerIssueId: string | null = null;
+  private viewerHasHistoryEntry = false;
 
   constructor(
     private readonly root: HTMLElement,
@@ -320,6 +338,76 @@ export class AppShell {
     }
 
     this.render();
+    this.syncViewerWithRoute(parseCurrentRoute());
+  }
+
+  private findIssueById(issueId: string): IssueItem | null {
+    const fromArchive = this.loadedYearArchive?.issues.find((i) => i.id === issueId);
+    if (fromArchive) return fromArchive;
+    const fromManifest = this.manifest?.issues.find((i) => i.id === issueId);
+    return fromManifest ?? null;
+  }
+
+  private buildGalleryBaseHash(year: number | null = this.selectedYear): string {
+    return year !== null ? `#/year/${year}` : '#/';
+  }
+
+  private buildViewerHash(issueId: string, year: number | null = this.selectedYear): string {
+    return year !== null ? `#/year/${year}/view/${issueId}` : `#/view/${issueId}`;
+  }
+
+  private openIssueViewer(issue: IssueItem, sourceImgEl: HTMLImageElement | null): void {
+    const targetHash = this.buildViewerHash(issue.id);
+    this.activeViewerIssueId = issue.id;
+    this.viewerHasHistoryEntry = window.location.hash !== targetHash;
+    openArtworkViewer(issue, sourceImgEl, {
+      onRequestClose: () => this.requestCloseViewer(),
+    });
+    if (window.location.hash !== targetHash) {
+      // Real hash navigation guarantees identical behavior between mobile swipe-back
+      // gestures and browser Back (←) across iOS Safari, Chrome, and Android WebViews.
+      navigateToHash(targetHash, false);
+    }
+  }
+
+  private requestCloseViewer(): void {
+    if (!this.activeViewerIssueId) {
+      closeArtworkViewer(true);
+      return;
+    }
+    if (this.viewerHasHistoryEntry && typeof window.history?.back === 'function') {
+      this.viewerHasHistoryEntry = false;
+      window.history.back();
+      return;
+    }
+    this.activeViewerIssueId = null;
+    this.viewerHasHistoryEntry = false;
+    closeArtworkViewer(true);
+    const baseHash = this.buildGalleryBaseHash();
+    if (window.location.hash !== baseHash) {
+      navigateToHash(baseHash, true);
+    }
+  }
+
+  private syncViewerWithRoute(route: ParsedRoute): void {
+    const routeViewId =
+      route.kind === 'home' || route.kind === 'year' ? (route.viewIssueId ?? null) : null;
+    if (!routeViewId) {
+      if (this.activeViewerIssueId !== null) {
+        this.activeViewerIssueId = null;
+        this.viewerHasHistoryEntry = false;
+        closeArtworkViewer(true);
+      }
+      return;
+    }
+    if (this.activeViewerIssueId === routeViewId) return;
+    const issue = this.findIssueById(routeViewId);
+    if (!issue) return;
+    this.activeViewerIssueId = issue.id;
+    this.viewerHasHistoryEntry = false;
+    openArtworkViewer(issue, null, {
+      onRequestClose: () => this.requestCloseViewer(),
+    });
   }
 
   private findArchiveYearEntry(year: number): ArchiveYearEntry | null {
@@ -408,9 +496,43 @@ export class AppShell {
 
   private onHashChange(): void {
     this.setYearMenuOpen(false);
-    closeArtworkViewer();
+    const route = parseCurrentRoute();
+    const sameGalleryBase =
+      (route.kind === 'home' && this.lastRouteKind === 'home' && this.selectedYear === null) ||
+      (route.kind === 'year' && this.lastRouteKind === 'year' && this.selectedYear === route.year);
+
+    if (sameGalleryBase) {
+      // Viewer open/close on the same gallery page: drive smooth FLIP transition
+      // directly without destroying or re-rendering the carousel beneath it.
+      const routeViewId = route.viewIssueId ?? null;
+      if (!routeViewId && this.activeViewerIssueId !== null) {
+        this.activeViewerIssueId = null;
+        this.viewerHasHistoryEntry = false;
+        closeArtworkViewer(true);
+        return;
+      }
+      if (routeViewId && routeViewId === this.activeViewerIssueId) {
+        return;
+      }
+      if (routeViewId) {
+        const issue = this.findIssueById(routeViewId);
+        if (issue) {
+          this.activeViewerIssueId = issue.id;
+          this.viewerHasHistoryEntry = true;
+          openArtworkViewer(issue, null, {
+            onRequestClose: () => this.requestCloseViewer(),
+          });
+        }
+        return;
+      }
+    }
+
+    this.activeViewerIssueId = null;
+    this.viewerHasHistoryEntry = false;
+    closeArtworkViewer(false);
     this.syncFromRoute(true);
     this.render();
+    this.syncViewerWithRoute(route);
   }
 
   /**
@@ -420,7 +542,9 @@ export class AppShell {
    */
   private resetToDefaultHome(): void {
     this.setYearMenuOpen(false);
-    closeArtworkViewer();
+    this.activeViewerIssueId = null;
+    this.viewerHasHistoryEntry = false;
+    closeArtworkViewer(false);
     this.switchRequestId++;
     this.loadingYear = null;
     this.yearSwitchError = null;
@@ -428,7 +552,7 @@ export class AppShell {
     this.activeTermKey = null;
 
     const route = parseCurrentRoute();
-    if (route.kind === 'home' && this.selectedYear === null && this.carousel) {
+    if (route.kind === 'home' && !route.viewIssueId && this.selectedYear === null && this.carousel) {
       const { initialIndex } = this.buildGallerySlots();
       this.carousel.jumpTo(initialIndex, true);
       this.syncYearDropdownUi();
@@ -511,6 +635,7 @@ export class AppShell {
       this.loadingYear = null;
       this.activeSlotIndex = null;
       this.render();
+      this.syncViewerWithRoute(parseCurrentRoute());
     } catch (err) {
       if (reqId !== this.switchRequestId) return;
       this.loadingYear = null;
@@ -1042,7 +1167,7 @@ export class AppShell {
             initialIndex: startIdx,
             cadence: this.config.cadence,
             onActiveChange: updateCaption,
-            onSelectCenter: (issue, imgEl) => openArtworkViewer(issue, imgEl),
+            onSelectCenter: (issue, imgEl) => this.openIssueViewer(issue, imgEl),
           });
         };
       }
